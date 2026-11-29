@@ -30,7 +30,7 @@ export function urlFor(database: string, user?: string, password?: string): stri
 }
 
 export function connect(url: string, max = 1): Connection {
-  const client = postgres(url, { max, onnotice: () => {}, idle_timeout: 5 });
+  const client = postgres(url, { max, onnotice: () => {} });
   return { db: drizzle(client, { schema }), sql: client, url, end: () => client.end({ timeout: 5 }) };
 }
 

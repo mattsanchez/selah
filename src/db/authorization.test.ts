@@ -54,7 +54,22 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     databases.push(name);
     return name;
   }
-  const clone = (label: string) => database(label, { template: base });
+  // A template must have no other connection open while it is copied.
+  async function clone(label: string) {
+    const open = connections.filter((connection) => new URL(connection.url).pathname === `/${base}`);
+    await Promise.all(open.map((connection) => connection.end()));
+    connections.splice(0, connections.length, ...connections.filter((connection) => !open.includes(connection)));
+    for (let attempt = 1; ; attempt++) {
+      await adminSql()`select pg_terminate_backend(pid) from pg_stat_activity
+        where datname = ${base} and pid <> pg_backend_pid()`;
+      try {
+        return await database(label, { template: base });
+      } catch (error) {
+        if ((error as { code?: string }).code !== "55006" || attempt === 10) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+    }
+  }
 
   // Any table, made by this migration or a later one, that row-level security
   // does not fully cover.
@@ -67,7 +82,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     await Promise.all(connections.map((connection) => connection.end().catch(() => {})));
     for (const name of databases) await dropDatabase(name).catch(() => {});
     await endAdmin();
-  });
+  }, SLOW.timeout);
 
   // First, so that on a new cluster the roles are made by a migrator that is
   // not a superuser, as on Supabase.
@@ -454,7 +469,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         );
         ownItems[owner].push(id);
       }
-    });
+    }, SLOW.timeout);
 
     const state = (connection: Connection) =>
       connection.sql<{ role: string; user_id: string | null; link_key: string | null }[]>`
@@ -521,7 +536,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     beforeAll(async () => {
       name = await clone("identity");
       await seedUsers(asAdmin(name).sql);
-    });
+    }, SLOW.timeout);
 
     it("turns only a verified token with a bound subject into a viewer, never an email", async () => {
       const app = asApp(name);
