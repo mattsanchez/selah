@@ -3,29 +3,61 @@
 Who may read and change what, enforced by Postgres itself with row-level security (RLS), so a query that forgets a `WHERE owner_id = ...` or carries the wrong id still cannot reach another person's writing.
 This is the first step towards more than one writer per install, with read-only shares and anonymous reading of public posts.
 
-## Status: in the schema, not yet enforced
+## Status: enforced
 
-Migration `drizzle/0011_authorization.sql` adds the roles, the grants and the policies.
-**The running app is not held to any of them yet.**
-It still connects as the role that runs the migrations: on Docker Compose that is the database superuser, and a superuser bypasses row-level security however it is configured.
-Nothing a visitor or the owner sees has changed.
+The served app connects as `selah_app`, which can read no table, and every query it makes runs as a viewer or a service inside a transaction.
+There is no unenforced mode and no setting that turns this off.
 
-The policies are enforced only once the app connects as `selah_app` and runs every query inside `asViewer`.
-That cutover is a later change (routes, sign-in and the startup check all move together); until it lands:
+- **Two logins.** `DATABASE_URL` is the migrating role's: migrations, imports, seeds, embedding from the command line, `reset-password`, backups. `SELAH_APP_DATABASE_URL` is the served app's. App code reads only the second, has no default for it, and never falls back to the first; ESLint refuses code that would.
+- **Refusal.** `src/db/app.ts` checks its login with `assertSafeRole` before the first query and at startup. A login that is a superuser, bypasses RLS, owns anything, inherits, can use a table itself, or can become any role but the ones below gets no query, and a production server exits. A database that cannot be reached yet does not stop the start; every query still waits for the check.
+- **One transaction per query.** A handle from `src/db/app.ts` (`publicDb`, `ownerDb`, `requestDb`, ...) is used like any Drizzle database, but each query, and each transaction, begins by entering its role. A request never holds a connection while it waits for a model or a slow reader, so a pool of two is enough. It costs three more round trips per query.
 
-- `asViewer`, `resolveIdentity`, `verifyToken` and `assertSafeRole` exist and are tested, but nothing in the app calls them.
-- `selah_app` has no password and cannot log in. Whoever deploys it gives it `LOGIN` and a password; a migration never does.
-- An install whose migrating role can neither create roles nor finds them already made stops at this migration with a message saying so, and nothing is changed: a superuser has to create `selah_app`, `selah_user` and `selah_anon` first. Docker Compose's role is a superuser and is not affected.
-- An install whose app connects as a table owner that cannot bypass RLS (not Docker Compose) gets a `legacy_runtime` policy on every table for that one role, as wide as the access it already had, so it keeps working. The cutover removes it.
+What reads as whom:
+
+| Part of the app | Runs as |
+| :--- | :--- |
+| Front page, tag and passage pages, feeds, sitemap, Open Graph images, reader, Bible search, study panel, footer, site title | anonymous, whoever is asking |
+| A permalink and its image, `/items/<id>` | the signed-in user or anonymous, with that item's link key |
+| My items, highlights, editor and its routes, saving and publishing, export, embedding a saved post | the signed-in user |
+| Who a session is for, whether there is an owner, creating the owner | `selah_app` calling one function |
+| Password and emailed-link sign-in | `selah_auth` |
+| AI keys and Ask's limit (also for anonymous meaning search), first-boot progress | `selah_config` |
+| Saving settings, Ask's saved answers and count | `selah_admin`, for the owner |
+| Embedding the Bible from Settings | `selah_job`, for the owner; the owner's posts as the owner |
+
+### Cutting over
+
+- **Docker Compose:** nothing to do: `docker compose up -d --build`. `boot.mjs` migrates and imports as before, gives `selah_app` a password, and starts the app with that login and without `DATABASE_URL`.
+- **`pnpm dev`, `pnpm start`:** run `pnpm db:migrate` first; it also sets up the login. Both commands start Next.js through `scripts/serve.ts`, which hands it the app's login only. `next start` on its own now needs `SELAH_APP_DATABASE_URL`.
+- **The app's password** is derived from the migrating role's (scrypt) when `SELAH_APP_DATABASE_URL` is unset, so every process that holds the stronger login agrees on it and it is stored nowhere. Change the migrating role's password and the next start changes it too. Only its SCRAM verifier is sent to Postgres.
+- **A migrating role that may not create or alter roles:** have a superuser create the seven roles (all `NOLOGIN NOINHERIT NOBYPASSRLS`), grant the other six to `selah_app`, give `selah_app` `LOGIN` and a password, and set `SELAH_APP_DATABASE_URL`. Without them the migration stops and changes nothing.
+- **A migrating role that owns the tables and cannot bypass RLS** keeps its `legacy_runtime` policies, renamed `migrating_role`: imports and the definer functions need them. The app refuses to run as it.
+- **Restoring a dump** onto a new server needs the roles first, because a dump does not carry them: see Backups in the README. A database restored without them does not start.
+- **Going back:** run the previous release on the same database. Migration 0012 only adds roles, grants, policies and functions, so the previous app works as before, unenforced.
+
+### Residual privileged paths
+
+- The **boot process** (Compose) and the scripts hold the migrating login. No request reaches them, but in Compose the boot process and the app share a container and a user, so code execution in the app could read the boot process's environment. The default Compose password is public and Postgres is on the app's network, so this is not a boundary against that. RLS contains a wrong query, not a compromised server.
+- **`selah_app` itself** may enter any viewer or service: its password is as sensitive as the data. `selah_auth` reads the owner's password hash, `selah_config` the sealed AI keys.
+- **`selah.create_owner`** can be called by `selah_app` while there is no owner; the setup token is checked by the app. Afterwards it does nothing.
+- **Definer functions** (`resolve_identity`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`) run as the migrating role. Each is one fixed query with a pinned `search_path`.
+- **Ask's saved answers and the daily count** are the install's, not a user's, and only the owner reaches them.
+- **The check is made once** per process. A role widened later is noticed at the next start.
 
 ## Roles
 
 | Role | Logs in | What it can do |
 | :--- | :-: | :--- |
-| The migrating role (`selah` on Compose, `postgres` on Supabase) | yes | Everything: migrations, imports, seeding, binding identities. Bypasses RLS, so the app must never run as it once the cutover lands. |
-| `selah_app` | once given a password | Nothing on any table. It may call `selah.resolve_identity` and `selah.enter_viewer`, and switch to the two roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
+| The migrating role (`selah` on Compose, `postgres` on Supabase) | yes | Everything: migrations, imports, seeding, binding identities. The app refuses to run as it. |
+| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call seven `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
 | `selah_user` | no | A signed-in user: what the policies below allow, for the user in `selah.user_id`. |
 | `selah_anon` | no | Anyone else: public items, reference text, the site's title. |
+| `selah_auth` | no | Local sign-in: reads the owner's email, password hash and session version (not once disabled); keeps sign-in link tokens. |
+| `selah_config` | no | Reads `site.settings` and first boot's progress. |
+| `selah_admin` | no | Changes the site's settings; Ask's saved answers and count. Entered only with the id of an owner who is not disabled, checked by the database. |
+| `selah_job` | no | Reads verses, writes passage vectors and the embedding job's row. Entered as `selah_admin` is. |
+
+No service role can read an item, and no viewer role gained anything when they were added (migration 0012).
 
 The roles are cluster-wide. The migration creates them only when they are missing, puts back their safe attributes if something changed them, and never drops them, so several databases on one cluster (worktrees, tests) can share them.
 
@@ -60,21 +92,25 @@ How the policies are built:
 1. A sign-in token is checked by `verifyToken` (`src/lib/identity/verify.ts`): its signature against the issuer's published keys, an asymmetric algorithm only, the exact issuer and audience, its expiry, a UUID subject, and that it is a signed-in, not anonymous, user's. The result is a `VerifiedIdentity`: a provider and a subject, nothing else from the token.
 2. `resolveIdentity` calls `selah.resolve_identity(provider, subject)`, which returns the user bound to that identity in `user_identity`, or nothing if there is no binding or the user is disabled. It runs on every request, so disabling a user takes effect at once, whatever their token says.
 3. **An email address never finds a user.** Bindings are made explicitly, by the migrating role; no viewer can write `user_identity`.
-4. `asViewer(db, viewer, work)` (`src/db/viewer.ts`) opens a transaction and calls `selah.enter_viewer`, which switches to `selah_user` or `selah_anon` and records the user id and link key, all transaction-local. It refuses a connection that is already acting for someone. At COMMIT or ROLLBACK the pooled connection is back to the bare `selah_app`, which can read no table.
+4. Every query of a handle from `viewerDb` (`src/db/viewer.ts`) opens a transaction, clears whatever a session-level `SET` could have left on the connection, and calls `selah.enter_viewer`, which switches to `selah_user` or `selah_anon` and records the user id and link key, all transaction-local. It refuses a connection that is already acting for someone. At COMMIT or ROLLBACK the pooled connection is back to the bare `selah_app`, which can read no table.
 
-`assertSafeRole` (`src/db/role-safety.ts`) is the startup check for the cutover: it refuses a login that is a superuser, bypasses RLS, can create roles or databases, inherits privileges, owns anything, can use a table directly, or can become any role but the two viewer roles.
+A local session (an Auth.js cookie) goes through `selah.resolve_local_session(user, version)` on every request instead: no one once the password is reset or the owner disabled.
+
+`assertSafeRole` (`src/db/role-safety.ts`) refuses a login that is a superuser, bypasses RLS, can create roles or databases, inherits privileges, owns anything, can use a table directly, or can become any role but the six above.
 
 ### Residual risk
 
-RLS contains a forgotten `WHERE` or a wrong id. It does not contain arbitrary SQL run by the app itself: such SQL could `RESET ROLE` and call `selah.enter_viewer` for anyone. So all SQL stays parameterized, the role switch happens only in `selah.enter_viewer`, and `work` passed to `asViewer` must never run `SET` (a `SET` without `LOCAL` outlives the transaction; `asViewer` then refuses that connection rather than act on it).
+RLS contains a forgotten `WHERE` or a wrong id. It does not contain arbitrary SQL run by the app itself: such SQL could `RESET ROLE` and call `selah.enter_viewer` for anyone. So all SQL stays parameterized, the role switch happens only in `selah.enter_viewer`, and no work may run `SET` without `LOCAL` (it outlives the transaction; the next unit of work clears it, and `selah.enter_viewer` refuses a connection that is not clean).
 
 ## Tests
+
+`src/db/enforcement.test.ts` covers the cutover as `selah_app`: the app's own functions through each handle (sign-in, setup race, settings, Ask, embedding, drafts, unlisted links, anonymous reads), every service against every table, the refusal of unsafe and missing credentials, pooled reuse, and upgrades. `e2e/credentials.spec.ts` checks the running app's logins in `pg_stat_activity`.
 
 `src/db/authorization.test.ts` runs against a real Postgres, as real roles:
 
 - the allow/deny matrix above (`src/db/testing/matrix.ts`), through the app's own query functions, after migrating from empty as a superuser (Compose) and as a `CREATEROLE BYPASSRLS` role that is not a superuser (Supabase's `postgres`);
 - the same matrix against 18 deliberately weakened copies of the policies and grants, each of which it must catch;
-- upgrades from migration 0010 with existing writing: every row unchanged, the legacy runtime still working, as a superuser and as a table owner that cannot bypass RLS;
+- upgrades from migration 0010 with existing writing: every row unchanged, the migrating role still working, as a superuser and as a table owner that cannot bypass RLS;
 - the catalog: forced RLS on every table, the exact table and column privileges, who may call each `selah` function, role attributes and memberships;
 - pooled connections after a commit, a thrown error, a refused query and a leaked `SET`, and 60 concurrent viewers on one pool;
 - the identity boundary: token to user, no email linking, malformed viewers refused before reaching the database;
@@ -91,12 +127,23 @@ docker rm -f selah-authz
 
 `pnpm test` skips them when `SELAH_AUTHZ_TEST_ADMIN_URL` is unset. CI runs them on Postgres 16 and 17.
 
+## Hosted mode
+
+`SELAH_HOSTED=1` is for a server that must never hold the migrating login (Vercel with Supabase).
+It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full`; uses a pool of two; closes setup; turns off password and emailed-link sign-in and local sessions, so until social sign-in lands it serves anonymous readers only; and reduces `/api/health` to whether it works.
+Run migrations from an operator's machine, with `SELAH_HOSTED=1` so that they leave `selah_app`'s password to the operator.
+
+This was checked with a local TLS Postgres 17 and `next start` (including a server certificate from an untrusted CA, which is refused), not on Vercel or Supabase.
+
 ## Not covered yet
 
 Hosted Supabase was not used; these need checking on a real project before the pilot:
 
 - Supabase's default privileges are set `FOR ROLE postgres` and `FOR ROLE supabase_admin`. The migration revokes the Data API roles' defaults for the role that runs it, but cannot change `supabase_admin`'s. Turn the Data API off and check that `anon`, `authenticated` and `service_role` hold nothing on `public` after migrating.
 - `vector` lives in Supabase's `extensions` schema. Check that `selah_user`'s `search_path` finds its operators.
+- `sslmode=verify-full` against Supabase's own CA, which the server must be given (`NODE_EXTRA_CA_CERTS` here; unverified on Vercel), and `selah_app.<ref>` as the pooler's user name.
+- Vercel: whether a failed startup check stops a function (queries are refused either way), cold starts, and how many instances' pools of two fit a Free project's connection limit.
+- The round trips a query takes between Vercel and Supabase.
 - The Supavisor session pooler, and `current_user <> session_user` behaving as here behind it.
 - Supabase's own Postgres build (15 or 17) and its `postgres` role's exact attributes.
 - Fetching the signing keys from a real project's JWKS endpoint (`supabaseJwks`), key rotation, and a project still on the legacy shared secret, whose tokens are all refused.

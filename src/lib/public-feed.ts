@@ -1,4 +1,5 @@
-import { getDb, type Db } from "@/db/client";
+import { publicDb } from "@/db/app";
+import type { Db } from "@/db/client";
 import { listTranslations } from "@/lib/bible/passage";
 import { formatReference } from "@/lib/bible/reference";
 import type { VerseRange } from "@/lib/bible/verse-id";
@@ -74,7 +75,7 @@ const CONTENT_TYPE: Record<FeedFormat, string> = {
 };
 
 export async function feed(scope: FeedScope, format: FeedFormat): Promise<Response> {
-  const db = getDb();
+  const db = publicDb();
   const [origin, site, title] = await Promise.all([siteOrigin(), getSite(), getSiteTitle()]);
   const { items } = await listPublicItems(db, scopeFilter(scope), { limit: FEED_SIZE });
   const entries = await publicEntries(db, items);
@@ -116,6 +117,10 @@ export async function feed(scope: FeedScope, format: FeedFormat): Promise<Respon
   });
 }
 
+// The link key a permalink's path segment (decoded) carries, for requestDb()
+// (src/lib/auth/viewer.ts): what opens an unlisted item.
+export const permalinkKey = (segment: string): string | undefined => parsePermalink(segment)?.key;
+
 // The item a permalink's path segment (decoded) opens, if anyone may: see
 // findByKey(). `canonical` is false when the segment is not the item's
 // current one, which the page then redirects to.
@@ -136,7 +141,7 @@ export async function resolvePermalink(
 // The scope of a tag's feed, while a public item has the tag.
 export async function tagScope(segment: string): Promise<FeedScope | undefined> {
   const slug = tagSlug(decodeSegment(segment));
-  const tag = slug ? await publicTag(getDb(), slug) : undefined;
+  const tag = slug ? await publicTag(publicDb(), slug) : undefined;
   return tag && { kind: "tag", slug: tag.slug, name: tag.name, path: tagPath(tag.slug) };
 }
 

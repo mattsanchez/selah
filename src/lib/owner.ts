@@ -1,7 +1,8 @@
 import { and, eq, sql } from "drizzle-orm";
 
 import type { Db } from "@/db/client";
-import { site, user } from "@/db/schema";
+import { user } from "@/db/schema";
+import type { LocalUser } from "@/db/viewer";
 
 import { hashPassword } from "./auth/password";
 import type { SiteSettings } from "./site-settings";
@@ -9,10 +10,11 @@ import type { SiteSettings } from "./site-settings";
 // The owner: the one account of an install. Created once, by the setup
 // screen (or the test fixture), together with the site's settings.
 
-export type Owner = { id: string; email: string };
+// `id` is one the database resolved (src/db/viewer.ts), so it can act as a viewer.
+export type Owner = LocalUser;
 // `passwordHash` is null only for a user with no password (one who signs in
 // through a verified identity), which the owner of an install never is today.
-export type OwnerRecord = Owner & { passwordHash: string | null; sessionVersion: number };
+export type OwnerRecord = { id: string; email: string } & { passwordHash: string | null; sessionVersion: number };
 
 export type NewOwner = {
   email: string;
@@ -78,33 +80,23 @@ export async function findOwnerByEmail(db: Db, email: string): Promise<OwnerReco
 }
 
 export async function ownerExists(db: Db): Promise<boolean> {
-  const rows = await db.select({ one: sql`1` }).from(user).where(eq(user.role, "owner")).limit(1);
-  return rows.length > 0;
+  const rows = await db.execute<{ exists: boolean }>(sql`select selah.owner_exists() as exists`);
+  return rows[0].exists;
 }
 
 export function ownerStore(db: Db): OwnerStore {
   return {
     ownerExists: () => ownerExists(db),
-    insertOwnerAndSite: (owner, siteValues) =>
-      db.transaction(async (tx) => {
-        // The unique index user_single_owner_idx decides a race: a second
-        // insert waits for the first to commit, then conflicts and inserts
-        // nothing.
-        const inserted = await tx
-          .insert(user)
-          .values({ ...owner, role: "owner" })
-          .onConflictDoNothing()
-          .returning({ id: user.id });
-        if (inserted.length === 0) return false;
-        await tx
-          .insert(site)
-          .values({ id: 1, ...siteValues })
-          .onConflictDoUpdate({
-            target: site.id,
-            set: { ...siteValues, updatedAt: sql`now()` },
-          });
-        return true;
-      }),
+    // One statement: selah.create_owner() makes both rows or neither, and the
+    // unique index user_single_owner_idx decides a race.
+    insertOwnerAndSite: async (owner, siteValues) => {
+      const rows = await db.execute<{ created: boolean }>(sql`
+        select selah.create_owner(
+          ${owner.email}, ${owner.passwordHash}, ${siteValues.title}, ${siteValues.handle},
+          ${siteValues.defaultTranslationId}, ${JSON.stringify(siteValues.settings)}::jsonb
+        ) as created`);
+      return rows[0].created;
+    },
   };
 }
 

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 
-import { getDb } from "@/db/client";
+import { adminDb, jobDb, ownerDb, publicDb } from "@/db/app";
 import { AI_KEY_NAMES, withAiKeys, type AiKeyName } from "@/lib/ai/keys";
 import { loadAiProvider } from "@/lib/ai/load";
 import { failureMessage } from "@/lib/ask/ask";
@@ -11,7 +11,7 @@ import { requireOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { runEmbeddingJob } from "@/lib/embeddings/job";
 import { parseDailyCap, validateSite, type Errors, type SiteField } from "@/lib/settings/validate";
-import { getSite, updateSite } from "@/lib/site";
+import { getSite, getSiteSettings, updateSite } from "@/lib/site";
 
 export type SettingsState = {
   errors?: Errors<SiteField>;
@@ -25,7 +25,7 @@ export async function saveSettingsAction(
   _: SettingsState,
   form: FormData,
 ): Promise<SettingsState> {
-  await requireOwner("/settings");
+  const owner = await requireOwner("/settings");
 
   const text = (name: string) => {
     const value = form.get(name);
@@ -44,11 +44,11 @@ export async function saveSettingsAction(
     defaultTranslationId: input.defaultTranslationId,
   };
 
-  const db = getDb();
-  const current = await getSite();
+  const db = adminDb(owner);
+  const current = await getSiteSettings();
   if (!current) return { formError: "This site has no settings yet. Run setup first." };
 
-  const translations = await listTranslations(db);
+  const translations = await listTranslations(publicDb());
   const valid = validateSite(
     input,
     translations.map((translation) => translation.id),
@@ -71,7 +71,7 @@ export async function saveSettingsAction(
     title: valid.value.title,
     handle: valid.value.handle,
     defaultTranslationId: valid.value.defaultTranslationId,
-    settings: withAiKeys(current.settings, changes),
+    settings: withAiKeys(current, changes),
   });
   // The title is in every page's chrome, and the default translation decides
   // what the reader shows.
@@ -83,12 +83,13 @@ export async function saveSettingsAction(
 // on in this server after the answer; the page follows it in `embedding_job`.
 // Answers once the run has its row, so the page comes back showing it.
 export async function startEmbeddingAction(): Promise<void> {
-  await requireOwner("/settings");
+  const owner = await requireOwner("/settings");
   const provider = await loadAiProvider();
   if (!provider.embeddingModel) return;
   const site = await getSite();
   await new Promise<void>((resolve) => {
-    void runEmbeddingJob(getDb(), provider, {
+    void runEmbeddingJob(jobDb(owner), provider, {
+      items: { db: ownerDb(owner), ownerId: owner.id },
       defaultId: site?.defaultTranslationId,
       onClaimed: resolve,
     })
@@ -101,25 +102,25 @@ export async function startEmbeddingAction(): Promise<void> {
 export type AskCapState = { error?: string; saved?: boolean };
 
 export async function saveAskCapAction(_: AskCapState, form: FormData): Promise<AskCapState> {
-  await requireOwner("/settings");
+  const owner = await requireOwner("/settings");
   const value = form.get("dailyCap");
   const parsed = parseDailyCap(typeof value === "string" ? value : "");
   if ("error" in parsed) return parsed;
-  const site = await getSite();
-  if (!site) return { error: "This site has no settings yet. Run setup first." };
-  await updateSite(getDb(), {
+  const [site, settings] = await Promise.all([getSite(), getSiteSettings()]);
+  if (!site || !settings) return { error: "This site has no settings yet. Run setup first." };
+  await updateSite(adminDb(owner), {
     title: site.title,
     handle: site.handle,
     defaultTranslationId: site.defaultTranslationId,
-    settings: { ...site.settings, ask: { ...site.settings.ask, dailyCap: parsed.cap } },
+    settings: { ...settings, ask: { ...settings.ask, dailyCap: parsed.cap } },
   });
   revalidatePath("/settings");
   return { saved: true };
 }
 
 export async function clearAskAnswersAction(): Promise<void> {
-  await requireOwner("/settings");
-  await clearAnswers(getDb());
+  const owner = await requireOwner("/settings");
+  await clearAnswers(adminDb(owner));
   revalidatePath("/settings");
 }
 

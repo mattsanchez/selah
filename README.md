@@ -43,8 +43,8 @@ Afterwards, sign in at `/sign-in` and change any of it at `/settings`.
 
 ### What first boot does
 
-1. Waits for Postgres and applies database migrations. This happens on every start, so an upgrade migrates itself.
-2. Starts the site. From here on it is reachable, and until there is an owner every page leads to the setup screen, which shows what is loading.
+1. Waits for Postgres, applies database migrations and gives the app its [own, restricted database login](docs/authorization.md). This happens on every start, so an upgrade migrates itself.
+2. Starts the site, with that login only. From here on it is reachable, and until there is an owner every page leads to the setup screen, which shows what is loading.
 3. Downloads each source in the table below, checks each file against the checksum this version of Selah was released with, and loads it. Each file is asked for in two places: first Selah's own copy on GitHub (the [mirror](#where-the-files-come-from)), then its publisher. Each source is its own step, in this order, and a step that fails does not stop the others. On a fast connection all of it takes under a minute; allow several minutes on a slow one, since the downloads total about 60 MB. The setup form appears when every step has finished or failed.
 
 | Step | Loads | Publisher's hosts |
@@ -148,7 +148,7 @@ The proxy must pass the `Host` header and set `X-Forwarded-Proto`; Caddy does bo
 Finish setup before you publish the address, or keep the setup token private until you have.
 Setting `SELAH_BIND=0.0.0.0` publishes the plain-HTTP port on every network interface; do that only on a network you trust, since passwords would cross it unencrypted.
 
-Postgres is published on `127.0.0.1` only, with the password in `docker-compose.yml`. Do not publish it further without changing that password.
+Postgres is published on `127.0.0.1` only, with the password in `docker-compose.yml`. That login is for migrations and imports; the app itself is served as `selah_app`, which [can do much less](docs/authorization.md). Do not publish it further without changing that password.
 
 ### Backups
 
@@ -166,9 +166,12 @@ To restore onto a new machine: clone the repository, put the secret back (set `S
 
 ```sh
 docker compose up -d db
+docker compose run --rm app node boot.mjs create-roles
 gunzip -c selah-2026-10-12.sql.gz | docker compose exec -T db psql -U selah selah
 docker compose up -d
 ```
+
+`create-roles` makes the database roles that the dump's permissions name, which a dump does not carry. Without it the restore reports errors and the app refuses to start; delete the new `db-data` volume and start again.
 
 ### Upgrades
 
@@ -181,9 +184,9 @@ Back up first.
 Starting the new version applies any new migrations before the site comes up, and first boot runs again for whatever the new version loads that the old one did not (a new source, or a translation whose pinned file changed); everything else is skipped.
 Your account, settings and writing are not touched.
 
-The upgrade that adds [database authorization](docs/authorization.md) (migration 0011) also creates three database roles, `selah_app`, `selah_user` and `selah_anon`, and turns on row-level security for every table.
-On Docker Compose it changes nothing you can see: the app still connects as the database's superuser, which row-level security does not apply to.
-The new rules are not enforced until a later release switches the app to `selah_app`.
+The upgrade that enforces [database authorization](docs/authorization.md) (migrations 0011 and 0012) turns on row-level security, creates seven database roles and starts the app as one of them, `selah_app`, instead of the database's superuser.
+With Docker Compose there is nothing to do and nothing to see: you stay signed in and your writing is where it was.
+If you run the app some other way, see [cutting over](docs/authorization.md#cutting-over). If you restore backups, note the new step [above](#backups).
 
 ## Local development
 
@@ -206,7 +209,7 @@ To skip setup, seed the test owner as well: `SELAH_SEED_TEST_OWNER=1 pnpm db:see
 | `pnpm test` | Vitest unit tests; they need no database or network (the database authorization tests are skipped without one) |
 | `pnpm test:authz` | The [database authorization](docs/authorization.md#tests) tests, on the disposable Postgres that `SELAH_AUTHZ_TEST_ADMIN_URL` names |
 | `pnpm db:generate` | Generate a migration from changes to `src/db/schema.ts` |
-| `pnpm db:migrate` | Apply pending migrations |
+| `pnpm db:migrate` | Apply pending migrations, and make sure the app's own database login works |
 | `pnpm db:seed:fixture` | Apply pending migrations, then load the fixture the end-to-end tests run against; safe to re-run |
 | `pnpm import:bible` | Download the full BSB, WEB and KJV and load them; see [Bible data](#bible-data) |
 | `pnpm first-boot` | What a Docker install does on first boot, without the app: migrations, then the first-boot steps |

@@ -1,9 +1,10 @@
 import { sql } from "drizzle-orm";
 
 import { createDb } from "../src/db/client";
+import { databaseUrl } from "../src/lib/env";
 import { loadEnv } from "./load-env";
 
-// Opens a connection for a CLI script, waiting for Postgres to accept
+// Opens a connection for a CLI script, as the migrating role, waiting for Postgres to accept
 // connections: `docker compose up -d db` returns before the server is ready.
 export async function connect(
   timeoutMs = 60_000,
@@ -11,7 +12,7 @@ export async function connect(
 ) {
   loadEnv();
 
-  const connection = createDb(undefined, options);
+  const connection = createDb(databaseUrl(), options);
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {

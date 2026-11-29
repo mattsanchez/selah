@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { FirstBootSteps, STALLED_MESSAGE } from "@/components/first-boot-status";
 import { FormMessage } from "@/components/ui/field";
-import { getDb } from "@/db/client";
+import { adminDb, configDb, jobDb, publicDb } from "@/db/app";
 import { AI_KEY_NAMES, AI_KEYS, getAiKeySources } from "@/lib/ai/keys";
 import { loadAiProvider } from "@/lib/ai/load";
 import { countAnswers, dailyCap, questionsUsed } from "@/lib/ask/store";
@@ -12,7 +12,7 @@ import { requireOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { getEmbeddingStatus } from "@/lib/embeddings/job";
 import { getFirstBootStatus } from "@/lib/first-boot/store";
-import { getSite } from "@/lib/site";
+import { getSite, getSiteSettings } from "@/lib/site";
 
 import { AskSettings } from "./ask-settings";
 import { EmbeddingPanel } from "./embedding-panel";
@@ -23,18 +23,18 @@ export const metadata: Metadata = { title: "Settings", robots: { index: false } 
 // The owner's settings: what setup asked for, changeable later.
 export default async function SettingsPage() {
   const owner = await requireOwner("/settings");
-  const db = getDb();
   const site = await getSite();
   if (!site) redirect("/setup");
 
   const provider = await loadAiProvider();
-  const [translations, sources, firstBoot, embeddings, used, savedAnswers] = await Promise.all([
-    listTranslations(db, site.defaultTranslationId),
+  const [settings, translations, sources, firstBoot, embeddings, used, savedAnswers] = await Promise.all([
+    getSiteSettings(),
+    listTranslations(publicDb(), site.defaultTranslationId),
     getAiKeySources(),
-    getFirstBootStatus(db),
-    getEmbeddingStatus(db, provider, { defaultId: site.defaultTranslationId }),
-    questionsUsed(db),
-    countAnswers(db),
+    getFirstBootStatus(configDb()),
+    getEmbeddingStatus(jobDb(owner), provider, { defaultId: site.defaultTranslationId }),
+    questionsUsed(adminDb(owner)),
+    countAnswers(adminDb(owner)),
   ]);
 
   return (
@@ -74,7 +74,7 @@ export default async function SettingsPage() {
         <AskSettings
           on={provider.answerModel !== null}
           keySet={sources.anthropic === "environment" || sources.anthropic === "saved"}
-          cap={dailyCap(site.settings)}
+          cap={dailyCap(settings)}
           used={used}
           savedAnswers={savedAnswers}
         />

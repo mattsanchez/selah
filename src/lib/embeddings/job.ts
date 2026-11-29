@@ -64,11 +64,15 @@ export async function runEmbeddingJob(
   {
     defaultId,
     translationIds,
+    items,
     log = () => {},
     onClaimed,
   }: {
     defaultId?: string;
     translationIds?: readonly string[];
+    // Where the items waiting are read and written: as their owner, in the
+    // app, whose job role reads no item. Scripts use `db` for everything.
+    items?: { db: Db; ownerId: string };
     log?: (message: string) => void;
     onClaimed?: () => void;
   } = {},
@@ -94,8 +98,8 @@ export async function runEmbeddingJob(
         log(`${done} of ${total} windows`);
       },
     });
-    const items = await embedPendingItems(db, provider);
-    if (items > 0) log(`${items} items`);
+    const embedded = await embedPendingItems(items?.db ?? db, provider, { ownerId: items?.ownerId });
+    if (embedded > 0) log(`${embedded} items`);
     await touch({ status: "done", finishedAt: new Date() });
     return "done";
   } catch (error) {

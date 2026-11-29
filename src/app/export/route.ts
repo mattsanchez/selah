@@ -1,4 +1,4 @@
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { requireOwner } from "@/lib/auth/owner";
 import { exportEntries, zipBytes } from "@/lib/export/archive";
 import { getSite } from "@/lib/site";
@@ -13,7 +13,7 @@ export async function GET() {
   if (!site) return new Response("This site is not set up yet.", { status: 503 });
 
   const now = new Date();
-  const bytes = zipBytes(exportEntries(getDb(), owner.id, site, now));
+  const bytes = zipBytes(exportEntries(ownerDb(owner), owner.id, site, now));
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
       const { done, value } = await bytes.next();

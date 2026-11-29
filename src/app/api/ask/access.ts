@@ -1,7 +1,7 @@
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import type { AiProvider } from "@/lib/ai/types";
-import { getOwner } from "@/lib/auth/owner";
+import { getOwner, type Owner } from "@/lib/auth/owner";
 import { listTranslations, type Translation } from "@/lib/bible/passage";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { parseReference } from "@/lib/bible/reference";
@@ -14,12 +14,12 @@ import { getDefaultTranslationId } from "@/lib/site";
 // public pages are for visitors. Every Ask route starts here, so that holds
 // on every call, whatever a page shows. With no provider that can answer
 // there is no Ask, and a call says so without saying why.
-export async function askAccess(): Promise<{ provider: AiProvider; model: string } | Response> {
+export async function askAccess(): Promise<{ owner: Owner; provider: AiProvider; model: string } | Response> {
   const owner = await getOwner();
   if (!owner) return Response.json({ error: "Sign in to use Ask." }, { status: 401 });
   const provider = await loadAiProvider();
   if (!provider.answerModel) return Response.json({ error: "Ask is off on this install." }, { status: 404 });
-  return { provider, model: provider.answerModel };
+  return { owner, provider, model: provider.answerModel };
 }
 
 export type AskPassage = { ranges: VerseRange[]; translation: Translation; t?: string };
@@ -29,7 +29,7 @@ export async function askPassage(reference: string, name: string | undefined): P
   const parsed = parseReference(reference.trim());
   if (!parsed.ok) return Response.json({ error: parsed.error.message }, { status: 400 });
   const defaultId = await getDefaultTranslationId();
-  const translations = await listTranslations(getDb(), defaultId);
+  const translations = await listTranslations(publicDb(), defaultId);
   const translation = findTranslation(name, translations) ?? translations[0];
   if (!translation) return Response.json({ error: "No translations are loaded." }, { status: 404 });
   return {

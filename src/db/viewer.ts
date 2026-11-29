@@ -1,20 +1,26 @@
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/postgres-js";
+import type postgres from "postgres";
 
 import type { VerifiedIdentity } from "@/lib/identity/verify";
 
 import type { Db } from "./client";
+import * as schema from "./schema";
 
-// Who a unit of work is for, and the only way to run queries as them. Not yet
-// used by the app, which still connects as the migrating role and is not held
-// to row-level security: see docs/authorization.md.
+// Who a unit of work is for, and the only way to run queries as them.
 //
-// asViewer opens a transaction on a connection logged in as `selah_app` and
-// calls selah.enter_viewer(), which switches to `selah_user` (a signed-in
-// user) or `selah_anon` (anyone else) and records the viewer, all
-// transaction-local. The row-level policies in drizzle/0011_authorization.sql
-// then decide what each query may see and change. At COMMIT or ROLLBACK the
-// connection is back to the bare login role, which can read no table, before
-// the pool hands it to anyone else.
+// A handle from viewerDb or serviceDb is used like any other Db, but every
+// query made with it, and every transaction, is one database transaction on a
+// connection logged in as `selah_app` that first calls selah.enter_viewer()
+// (or selah.enter_service()). That switches to the viewer's role and records
+// who they are, all transaction-local. The row-level policies in
+// drizzle/0011_authorization.sql then decide what the query may see and
+// change. At COMMIT or ROLLBACK the connection is back to the bare login
+// role, which can read no table, before the pool hands it to anyone else.
+//
+// One transaction per query, and not one per request, because a request may
+// wait on a model or a slow reader in between, and must not hold a pooled
+// connection, or need a second one, while it does.
 
 declare const resolved: unique symbol;
 
@@ -62,21 +68,115 @@ function viewerParameters(viewer: Viewer): { userId: string | null; linkKey: str
   throw new ViewerError("Not a viewer");
 }
 
-// Runs `work` in one transaction as `viewer`, on `db`, which must be a pool
-// logged in as `selah_app` (never a transaction already acting for someone:
-// selah.enter_viewer refuses). Keep each call short, e.g. one page of an
-// export, so a transaction never holds a pooled connection for long.
+// The parts of the app that are no viewer's: see drizzle/0012_enforce_viewers.sql
+// for what each may touch. The owner's services name the owner, whom the
+// database checks again.
+export type Service =
+  | { service: "auth" }
+  | { service: "config" }
+  | { service: "admin" | "job"; ownerId: ResolvedUserId };
+
+type Query = { text: string; params: (string | null)[] };
+
+// Puts the connection back to the bare login role, whatever a session-level
+// SET may have left on it. Nothing in the app makes one; should one ever
+// happen, the next unit of work starts clean, and selah.enter_viewer and
+// selah.enter_service still refuse a connection that is not.
+const CLEAN =
+  "select set_config('role', 'none', false), set_config('selah.user_id', '', false), set_config('selah.link_key', '', false)";
+
+type Values = Parameters<postgres.TransactionSql["unsafe"]>[1];
+type Options = Parameters<postgres.TransactionSql["unsafe"]>[2];
+
+// A Db over `pool` whose every query and transaction starts with `enter` (or
+// with nothing but the clean-up, for the login role itself). It stands in for
+// the postgres.js client under Drizzle, so there is no way round it to the
+// pool from the handle. `ready` is awaited before anything is sent.
+function scopedDb(pool: Db, enter: Query | undefined, ready: () => Promise<void>): Db {
+  const client = (pool as Db & { $client?: postgres.Sql }).$client;
+  if (!client) throw new ViewerError("Not a connection pool");
+
+  const begin = async <T>(work: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> => {
+    await ready();
+    const result = await client.begin(async (tx) => {
+      await tx.unsafe(CLEAN);
+      if (enter) await tx.unsafe(enter.text, enter.params);
+      // Boxed: postgres.js would otherwise look inside an array it is given.
+      return { value: await work(tx) };
+    });
+    return (result as { value: T }).value;
+  };
+
+  const scoped = {
+    options: client.options,
+    begin,
+    // As postgres.js has it: a query that resolves to rows as objects, or
+    // with .values() to rows as arrays. Sent once, when it is awaited.
+    unsafe(text: string, params?: Values, options?: Options) {
+      const objects = () => begin<unknown>(async (tx) => tx.unsafe(text, params, options));
+      const arrays = () => begin<unknown>(async (tx) => tx.unsafe(text, params, options).values());
+      return {
+        then: (...callbacks: Parameters<Promise<unknown>["then"]>) => objects().then(...callbacks),
+        values: arrays,
+      };
+    },
+  };
+  return drizzle(scoped as unknown as postgres.Sql, { schema });
+}
+
+const always = async () => {};
+
+// `pool`, as `viewer`. `pool` must be logged in as `selah_app`.
+export function viewerDb(pool: Db, viewer: Viewer, ready = always): Db {
+  const { userId, linkKey } = viewerParameters(viewer);
+  return scopedDb(
+    pool,
+    { text: "select selah.enter_viewer($1::uuid, $2::text)", params: [userId, linkKey] },
+    ready,
+  );
+}
+
+// `pool`, as one of the app's services.
+export function serviceDb(pool: Db, service: Service, ready = always): Db {
+  const ownerId = "ownerId" in service ? service.ownerId : null;
+  if (ownerId !== null && !UUID.test(ownerId)) throw new ViewerError("Not an owner");
+  return scopedDb(
+    pool,
+    { text: "select selah.enter_service($1::text, $2::uuid)", params: [service.service, ownerId] },
+    ready,
+  );
+}
+
+// `pool`, as the bare login role: it can call the selah functions and read no table.
+export function loginDb(pool: Db, ready = always): Db {
+  return scopedDb(pool, undefined, ready);
+}
+
+// Runs `work` in one transaction as `viewer`. `pool` must never be a
+// transaction already acting for someone.
 //
 // `work` must not change the role or the selah.* settings itself, and must
 // not run SET of any kind: a SET without LOCAL outlives the transaction.
 export async function asViewer<T>(
-  db: Db,
+  pool: Db,
   viewer: Viewer,
   work: (tx: Db) => Promise<T>,
 ): Promise<T> {
-  const { userId, linkKey } = viewerParameters(viewer);
-  return db.transaction(async (tx) => {
-    await tx.execute(sql`select selah.enter_viewer(${userId}::uuid, ${linkKey}::text)`);
-    return work(tx);
-  });
+  return viewerDb(pool, viewer).transaction(work);
+}
+
+export type LocalUser = { id: ResolvedUserId; email: string };
+
+// Who a local session is for, or undefined when it is no longer good. Runs on
+// every request, like resolveIdentity.
+export async function resolveLocalSession(
+  db: Db,
+  userId: string,
+  sessionVersion: number,
+): Promise<LocalUser | undefined> {
+  if (!UUID.test(userId) || !Number.isInteger(sessionVersion)) return undefined;
+  const rows = await db.execute<{ id: string; email: string }>(
+    sql`select id, email from selah.resolve_local_session(${userId}::uuid, ${sessionVersion}::integer)`,
+  );
+  return rows[0] && { id: rows[0].id as ResolvedUserId, email: rows[0].email };
 }

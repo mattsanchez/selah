@@ -18,11 +18,11 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth/owner", () => ({ getOwner: mocks.getOwner }));
 vi.mock("@/lib/ai/load", () => ({ loadAiProvider: mocks.loadAiProvider }));
-vi.mock("@/db/client", () => ({ getDb: () => ({}) }));
+vi.mock("@/db/app", () => ({ adminDb: () => ({}), publicDb: () => ({}) }));
 vi.mock("@/lib/bible/passage", () => ({
   listTranslations: async () => [{ id: "bsb", abbrev: "BSB", name: "BSB", attribution: "", sourceUrl: "" }],
 }));
-vi.mock("@/lib/site", () => ({ getDefaultTranslationId: async () => "bsb", getSite: mocks.site }));
+vi.mock("@/lib/site", () => ({ getDefaultTranslationId: async () => "bsb", getSiteSettings: mocks.site }));
 vi.mock("@/lib/ask/ask", async (original) => ({ ...(await original<typeof import("@/lib/ask/ask")>()), preflight: mocks.preflight }));
 vi.mock("@/lib/ask/commentators", () => ({ commentatorCards: mocks.cards }));
 vi.mock("@/lib/ask/suggest", () => ({ suggestPassages: mocks.related }));
@@ -47,7 +47,7 @@ beforeEach(() => {
   mocks.preflight.mockReset().mockResolvedValue({ kind: "capped" });
   mocks.cards.mockReset().mockResolvedValue([]);
   mocks.related.mockReset().mockResolvedValue({ passages: [], meaning: false });
-  mocks.site.mockReset().mockResolvedValue({ settings: { ask: { dailyCap: 9 } } });
+  mocks.site.mockReset().mockResolvedValue({ ask: { dailyCap: 9 } });
 });
 
 describe.each(calls)("%s", (_, call) => {

@@ -6,7 +6,7 @@ import { cache } from "react";
 import { Passage } from "@/components/passage/passage";
 import { Masthead } from "@/components/site/masthead";
 import { PublicFeed } from "@/components/site/public-feed";
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { getPassages, listTranslations } from "@/lib/bible/passage";
 import { countVerses } from "@/lib/bible/ranges";
 import { formatReference, referenceSlug } from "@/lib/bible/reference";
@@ -38,7 +38,7 @@ const load = cache(async (segment: string) => {
   const typed = decodeSegment(segment);
   const ranges = parsePassage(typed);
   if (!ranges) return undefined;
-  const db = getDb();
+  const db = publicDb();
   const defaultId = await getDefaultTranslationId();
   const translation = (await listTranslations(db, defaultId))[0];
   const printed = countVerses(ranges) <= MAX_PRINTED_VERSES;
@@ -86,7 +86,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
   const page = parsePage(first((await searchParams).page));
   if (!loaded.canonical) redirect(passagePath(ranges, page));
 
-  const db = getDb();
+  const db = publicDb();
   const results = await listPublicItems(
     db,
     { ranges },

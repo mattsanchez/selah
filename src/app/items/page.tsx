@@ -6,7 +6,7 @@ import { FeedItem } from "@/components/items/feed-item";
 import { ShareControls } from "@/components/items/share-controls";
 import { ReaderShell } from "@/components/reader/reader-shell";
 import { Button } from "@/components/ui/button";
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { requireOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
@@ -75,7 +75,7 @@ export default async function ItemsPage({ searchParams }: Props) {
   const passageError = parsed && !parsed.ok ? parsed.error.message : undefined;
   const ranges = parsed?.ok ? normalizeRanges(parsed.ranges) : undefined;
 
-  const db = getDb();
+  const db = ownerDb(owner);
   const defaultId = await getDefaultTranslationId();
   const provider = await loadAiProvider();
   const [translations, tags, meaning, results] = await Promise.all([

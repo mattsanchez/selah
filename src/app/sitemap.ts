@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { listPublicItems, publicTags } from "@/lib/items/public";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { passagePath, permalinkPath, tagPath } from "@/lib/public-url";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 // The public pages: the front page, every public item, every tag and every
 // passage a public item is on. Unlisted and private items are not in it.
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const db = getDb();
+  const db = publicDb();
   const [origin, { items }, tags] = await Promise.all([
     siteOrigin(),
     listPublicItems(db, {}, { limit: MAX_ITEMS }),

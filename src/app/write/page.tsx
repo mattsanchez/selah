@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { PostEditor } from "@/components/editor/post-editor";
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { requireOwner, safeNextPath } from "@/lib/auth/owner";
 import { writePath } from "@/lib/items-url";
 import { parsePassages } from "@/lib/items/validate";
@@ -23,10 +23,10 @@ export default async function WritePage({ searchParams }: Props) {
   const v = first(params.v)?.trim() || undefined;
   const tr = first(params.tr)?.trim() || undefined;
   const back = safeNextPath(first(params.back), "") || undefined;
-  await requireOwner(writePath({ kind, v, tr, back }));
+  const owner = await requireOwner(writePath({ kind, v, tr, back }));
 
   const ranges = kind === "note" && v ? parsePassages(v) : undefined;
-  const props = await editorProps(getDb(), {
+  const props = await editorProps(ownerDb(owner), {
     kind,
     anchor: ranges && v ? { v, ranges, translationId: tr } : undefined,
     back,

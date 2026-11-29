@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { HighlightCard, serverTimeZone } from "@/components/highlights/highlight-card";
 import { Attribution } from "@/components/passage/passage";
 import { ReaderShell } from "@/components/reader/reader-shell";
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { requireOwner } from "@/lib/auth/owner";
 import { bookByNumber } from "@/lib/bible/books";
 import { getPassages, listTranslations, type Translation } from "@/lib/bible/passage";
@@ -86,7 +86,7 @@ export default async function HighlightsPage({ searchParams }: Props) {
   if (asked !== (highlightsPath(filters).split("?")[1] ?? "")) redirect(highlightsPath(filters));
   const { color, book, from, to, page = 1 } = filters;
 
-  const db = getDb();
+  const db = ownerDb(owner);
   const defaultId = await getDefaultTranslationId();
   const [translations, books, results] = await Promise.all([
     listTranslations(db, defaultId),

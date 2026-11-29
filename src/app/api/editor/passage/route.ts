@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { listTranslations } from "@/lib/bible/passage";
 import { loadPassage } from "@/lib/editor/passage-data";
 import { getDefaultTranslationId } from "@/lib/site";
@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   if (owner instanceof Response) return owner;
 
   const params = request.nextUrl.searchParams;
-  const db = getDb();
+  const db = publicDb();
   const defaultId = await getDefaultTranslationId();
   const translations = await listTranslations(db, defaultId);
   const data = await loadPassage(

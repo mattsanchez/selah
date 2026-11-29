@@ -4,12 +4,12 @@ import type { Adapter, AdapterUser } from "next-auth/adapters";
 import Credentials from "next-auth/providers/credentials";
 import type { EmailConfig } from "next-auth/providers/email";
 
-import { getDb } from "@/db/client";
+import { authDb } from "@/db/app";
 import { verificationToken } from "@/db/schema";
 import { verifyPassword } from "@/lib/auth/password";
 import { AttemptLimiter } from "@/lib/auth/rate-limit";
 import { getMailer } from "@/lib/email";
-import { emailConfig, magicLinkEnabled, publicUrl } from "@/lib/env";
+import { emailConfig, hosted, magicLinkEnabled, publicUrl } from "@/lib/env";
 import { findOwner, findOwnerByEmail, type OwnerRecord } from "@/lib/owner";
 import { authSecret } from "@/lib/secrets";
 import { normalizeEmail } from "@/lib/settings/validate";
@@ -45,7 +45,7 @@ const toUser = (owner: OwnerRecord): SessionUser => ({
 // and keep the hashed tokens. Sessions are not stored, and no user is ever
 // created or changed through it.
 function ownerAdapter(): Adapter {
-  const db = getDb();
+  const db = authDb();
   return {
     async getUserByEmail(email) {
       const owner = await findOwnerByEmail(db, normalizeEmail(email));
@@ -146,7 +146,8 @@ function config(): NextAuthConfig {
         }
       },
     },
-    providers: [
+    // Hosted, no local sign-in at all: see hosted().
+    providers: hosted() ? [] : [
       Credentials({
         credentials: { email: {}, password: {} },
         async authorize(credentials) {
@@ -154,7 +155,7 @@ function config(): NextAuthConfig {
           const password = String(credentials.password ?? "");
           if (passwordFailures.blocked(email)) throw new TooManyAttempts();
 
-          const owner = await findOwnerByEmail(getDb(), email);
+          const owner = await findOwnerByEmail(authDb(), email);
           if (!(await verifyPassword(owner?.passwordHash ?? undefined, password)) || !owner) {
             passwordFailures.record(email);
             return null;
@@ -168,7 +169,7 @@ function config(): NextAuthConfig {
     callbacks: {
       // Only the owner signs in, whichever provider vouches for them.
       async signIn({ user }) {
-        const owner = await findOwner(getDb());
+        const owner = await findOwner(authDb());
         return owner !== undefined && user.id === owner.id;
       },
       jwt({ token, user }) {

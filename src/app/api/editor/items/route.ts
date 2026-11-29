@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { listTranslations } from "@/lib/bible/passage";
 import { normalizeRanges } from "@/lib/bible/ranges";
@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
     return Response.json({ error: parsed.error.message }, { status: 400 });
   }
   const except = params.get("except") ?? "";
-  const db = getDb();
+  const db = ownerDb(owner);
   const provider = await loadAiProvider();
   const [translations, tags, meaning, results] = await Promise.all([
     listTranslations(db),

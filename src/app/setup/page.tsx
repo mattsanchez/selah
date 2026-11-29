@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { FirstBootSteps, STALLED_MESSAGE } from "@/components/first-boot-status";
 import { FormMessage } from "@/components/ui/field";
-import { getDb } from "@/db/client";
+import { configDb, loginDb, publicDb } from "@/db/app";
 import { MIN_PASSWORD_LENGTH } from "@/lib/auth/password";
 import { DEFAULT_TRANSLATION_ID } from "@/lib/bible/import/sources";
 import { listTranslations } from "@/lib/bible/passage";
+import { hosted } from "@/lib/env";
 import { getFirstBootStatus } from "@/lib/first-boot/store";
 import { ownerExists } from "@/lib/owner";
 import { announceSetupToken } from "@/lib/setup-token-notice";
@@ -20,12 +21,11 @@ const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
 async function load() {
-  const db = getDb();
   try {
     return {
-      hasOwner: await ownerExists(db),
-      status: await getFirstBootStatus(db),
-      translations: await listTranslations(db, DEFAULT_TRANSLATION_ID),
+      hasOwner: await ownerExists(loginDb()),
+      status: await getFirstBootStatus(configDb()),
+      translations: await listTranslations(publicDb(), DEFAULT_TRANSLATION_ID),
     };
   } catch {
     return undefined;
@@ -36,6 +36,7 @@ async function load() {
 // shows progress; then it asks for the owner account and the site settings.
 // Once an owner exists it is closed for good.
 export default async function SetupPage({ searchParams }: PageProps<"/setup">) {
+  if (hosted()) notFound();
   const state = await load();
   if (state?.hasOwner) redirect("/sign-in");
 

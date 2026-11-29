@@ -1,10 +1,10 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { adminDb, publicDb } from "@/db/app";
 import { MAX_QUESTION_LENGTH, answerStream, capMessage, eventLine, preflight, type AskRequest } from "@/lib/ask/ask";
 import { MAX_HISTORY_TURNS, type Turn } from "@/lib/ask/prompt";
 import { dailyCap } from "@/lib/ask/store";
-import { getSite } from "@/lib/site";
+import { getSiteSettings } from "@/lib/site";
 
 import { askAccess, askPassage } from "./access";
 
@@ -43,7 +43,7 @@ function turnsFrom(history: unknown): Turn[] {
 export async function POST(request: NextRequest) {
   const access = await askAccess();
   if (access instanceof Response) return access;
-  const { provider, model } = access;
+  const { owner, provider, model } = access;
 
   const body = (await request.json().catch(() => null)) as Body | null;
   const question = typeof body?.question === "string" ? body.question.trim() : "";
@@ -55,7 +55,7 @@ export async function POST(request: NextRequest) {
   const passage = await askPassage(body.reference, typeof body.translation === "string" ? body.translation : undefined);
   if (passage instanceof Response) return passage;
 
-  const db = getDb();
+  const store = adminDb(owner);
   const asked: AskRequest = {
     ...passage,
     question,
@@ -63,11 +63,11 @@ export async function POST(request: NextRequest) {
     fresh: body.fresh === true,
   };
   const testCap = provider.name === "stub" ? request.headers.get(TEST_CAP_HEADER) : null;
-  const cap = testCap !== null ? Number(testCap) : dailyCap((await getSite())?.settings);
-  const first = await preflight(db, asked, { model, cap });
+  const cap = testCap !== null ? Number(testCap) : dailyCap(await getSiteSettings());
+  const first = await preflight(store, asked, { model, cap });
   if (first.kind === "capped") return refuse(capMessage(cap), 429);
 
-  const events = first.kind === "saved" ? null : answerStream(db, provider, asked, first);
+  const events = first.kind === "saved" ? null : answerStream(publicDb(), provider, asked, first, store);
   const encoder = new TextEncoder();
   const stream = new ReadableStream<Uint8Array>({
     async pull(controller) {

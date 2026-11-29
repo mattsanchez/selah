@@ -5,12 +5,12 @@ import { cache } from "react";
 
 import { FeedItem } from "@/components/items/feed-item";
 import { Masthead } from "@/components/site/masthead";
-import { getDb } from "@/db/client";
 import { getOwner } from "@/lib/auth/owner";
+import { requestDb } from "@/lib/auth/viewer";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { formatReference } from "@/lib/bible/reference";
 import { editItemPath } from "@/lib/items-url";
-import { entryDescription, publicEntries, resolvePermalink } from "@/lib/public-feed";
+import { entryDescription, permalinkKey, publicEntries, resolvePermalink } from "@/lib/public-feed";
 import { publicMetadata } from "@/lib/public-metadata";
 import {
   decodeSegment,
@@ -28,9 +28,10 @@ type Props = PageProps<"/p/[slug]">;
 // metadata. Undefined when there is no such item or the visitor may not see
 // it: a private item is the owner's alone.
 const load = cache(async (segment: string) => {
-  const db = getDb();
+  const decoded = decodeSegment(segment);
+  const db = await requestDb(permalinkKey(decoded));
   const owner = await getOwner().catch(() => null);
-  const found = await resolvePermalink(db, decodeSegment(segment), { ownerId: owner?.id });
+  const found = await resolvePermalink(db, decoded, { ownerId: owner?.id });
   if (!found) return undefined;
   const [entry] = await publicEntries(db, [found.item]);
   return { ...found, entry, owner };

@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { PANEL_CLASS } from "@/components/ask/reader-ask-panel";
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { getPassages, type Translation } from "@/lib/bible/passage";
 import { formatReference } from "@/lib/bible/reference";
@@ -135,7 +135,7 @@ export async function StudyPanel({
   actions,
   tabs,
 }: StudyPanelProps) {
-  const db = getDb();
+  const db = publicDb();
   const verse = { start: verseId, end: verseId };
   const provider = await loadAiProvider();
   const [crossReferences, commentary, related] = await Promise.all([

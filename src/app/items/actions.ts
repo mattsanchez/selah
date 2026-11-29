@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { requireOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { scheduleItemEmbedding } from "@/lib/embeddings/items";
@@ -49,7 +49,7 @@ function revalidateItems(): void {
 // their passage card.
 export async function createReflectionAction(form: FormData): Promise<void> {
   const owner = await requireOwner();
-  const db = getDb();
+  const db = ownerDb(owner);
   const translations = await listTranslations(db);
 
   const passages = text(form, "v").trim() ? parsePassages(text(form, "v")) : undefined;
@@ -109,7 +109,7 @@ export async function createDraftAction(input: DraftInput): Promise<CreateResult
     return { ok: false, formError: "That could not be saved." };
   }
 
-  const db = getDb();
+  const db = ownerDb(owner);
   const translations = await listTranslations(db);
   let id: string;
   if (kind === "reflection") {
@@ -126,7 +126,7 @@ export async function createDraftAction(input: DraftInput): Promise<CreateResult
     if (!valid.ok) return { ok: false, errors: valid.errors };
     id = await createItem(db, { ownerId: owner.id, kind, ...valid.value, saveToken: token });
   }
-  scheduleItemEmbedding(id);
+  scheduleItemEmbedding(owner, id);
   const created = await getItem(db, { ownerId: owner.id, id });
   return { ok: true, id, savedAt: (created?.updatedAt ?? new Date()).toISOString() };
 }
@@ -172,7 +172,7 @@ export async function saveItemAction(input: {
         : null;
   if (lineage === null) return { ok: false, formError: "That could not be saved." };
 
-  const db = getDb();
+  const db = ownerDb(owner);
   const ref = { ownerId: owner.id, id };
   const existing = await getItem(db, ref);
   if (!existing || existing.kind === "highlight") return { ok: false, formError: GONE };
@@ -197,7 +197,7 @@ export async function saveItemAction(input: {
       ? { ok: false, conflict: true, token: saved.token, formError: CHANGED }
       : { ok: false, formError: GONE };
   }
-  scheduleItemEmbedding(id);
+  scheduleItemEmbedding(owner, id);
   return { ok: true, savedAt: saved.savedAt.toISOString() };
 }
 
@@ -217,7 +217,7 @@ export async function publishItemAction(input: {
   if (typeof id !== "string" || !UUID.test(id) || !isVisibility(visibility)) {
     return { ok: false, formError: GONE };
   }
-  const db = getDb();
+  const db = ownerDb(owner);
   const ref = { ownerId: owner.id, id };
   const existing = await getItem(db, ref);
   if (!existing || existing.kind === "highlight" || !(await setVisibility(db, ref, visibility))) {
@@ -247,7 +247,7 @@ export async function checkUncreditedAction(input: { id: string }): Promise<Uncr
   const id = input?.id;
   if (typeof id !== "string" || !UUID.test(id)) return { ok: false };
   try {
-    const db = getDb();
+    const db = ownerDb(owner);
     const item = await getItem(db, { ownerId: owner.id, id });
     if (!item || item.kind === "highlight") return { ok: false };
     return { ok: true, ...(await findUncredited(db, item.markdown)) };
@@ -265,7 +265,7 @@ export async function setVisibilityAction(form: FormData): Promise<void> {
   const id = text(form, "id");
   const visibility = text(form, "visibility");
   if (UUID.test(id) && isVisibility(visibility)) {
-    await setVisibility(getDb(), { ownerId: owner.id, id }, visibility);
+    await setVisibility(ownerDb(owner), { ownerId: owner.id, id }, visibility);
   }
   revalidateItems();
 }
@@ -274,7 +274,7 @@ export async function setVisibilityAction(form: FormData): Promise<void> {
 export async function deleteItemAction(form: FormData): Promise<void> {
   const owner = await requireOwner();
   const id = text(form, "id");
-  if (UUID.test(id)) await deleteItem(getDb(), { ownerId: owner.id, id });
+  if (UUID.test(id)) await deleteItem(ownerDb(owner), { ownerId: owner.id, id });
   revalidateItems();
   redirect(itemsPath());
 }

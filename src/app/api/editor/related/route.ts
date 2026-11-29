@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { listTranslations } from "@/lib/bible/passage";
 import { normalizeRanges } from "@/lib/bible/ranges";
@@ -26,7 +26,7 @@ export async function GET(request: NextRequest) {
   const parsed = parseReference(params.get("ref")?.trim() ?? "");
   if (!parsed.ok) return Response.json({ error: parsed.error.message }, { status: 400 });
 
-  const db = getDb();
+  const db = publicDb();
   const translations = await listTranslations(db, await getDefaultTranslationId());
   const translation = findTranslation(params.get("t") ?? undefined, translations) ?? translations[0];
   if (!translation) return Response.json({ error: "No translations are loaded." }, { status: 404 });

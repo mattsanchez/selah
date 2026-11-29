@@ -2,10 +2,9 @@ import { sql } from "drizzle-orm";
 
 import type { Db } from "./client";
 
-// The check the app is to make at startup, once it connects as `selah_app`
-// (see docs/authorization.md): row-level security protects nothing from a
-// login that bypasses it, owns a table, or can become a role that does. Not
-// yet called anywhere, because the app still connects as the migrating role.
+// The check the app makes before its first query (./app.ts; see
+// docs/authorization.md): row-level security protects nothing from a login
+// that bypasses it, owns a table, or can become a role that does.
 
 export class UnsafeDatabaseRoleError extends Error {
   name = "UnsafeDatabaseRoleError";
@@ -15,13 +14,23 @@ export class UnsafeDatabaseRoleError extends Error {
   ) {
     super(
       `Refusing to run as database role "${role}": ${problems.join("; ")}. ` +
-        "Connect as selah_app; see docs/authorization.md.",
+        "SELAH_APP_DATABASE_URL must be a login as selah_app on a migrated database; see docs/authorization.md.",
     );
   }
 }
 
-// The only roles the login may become.
-const VIEWER_ROLES = ["selah_anon", "selah_user"];
+// The only roles the login may become: the viewers, and the app's services.
+const APP_ROLES = ["selah_anon", "selah_user", "selah_auth", "selah_config", "selah_admin", "selah_job"];
+
+const APP_FUNCTIONS = [
+  "selah.enter_viewer(uuid, text)",
+  "selah.resolve_identity(text, text)",
+  "selah.enter_service(text, uuid)",
+  "selah.is_active_owner(uuid)",
+  "selah.owner_exists()",
+  "selah.resolve_local_session(uuid, integer)",
+  "selah.create_owner(text, text, text, text, text, jsonb)",
+];
 
 // What is wrong with the role `db` is connected as, if anything.
 export async function roleProblems(db: Db): Promise<{ role: string; problems: string[] }> {
@@ -55,13 +64,13 @@ export async function roleProblems(db: Db): Promise<{ role: string; problems: st
     from pg_roles r
     where r.rolname <> current_user and pg_has_role(current_user, r.oid, 'MEMBER')`);
   for (const role of memberOf) {
-    if (!VIEWER_ROLES.includes(role.rolname)) {
+    if (role.unsafe || !APP_ROLES.includes(role.rolname)) {
       problems.push(`it can become ${role.rolname}${role.unsafe ? ", which bypasses or administers row-level security" : ""}`);
     }
   }
-  for (const viewer of VIEWER_ROLES) {
-    if (!memberOf.some((role) => role.rolname === viewer)) {
-      problems.push(`it cannot become ${viewer}`);
+  for (const name of APP_ROLES) {
+    if (!memberOf.some((role) => role.rolname === name)) {
+      problems.push(`it cannot become ${name}`);
     }
   }
   if (me.version >= 160000) {
@@ -99,7 +108,7 @@ export async function roleProblems(db: Db): Promise<{ role: string; problems: st
         and has_any_column_privilege(current_user, c.oid, 'SELECT, INSERT, UPDATE, REFERENCES')`);
   if (tables.n > 0) problems.push(`it can use ${tables.n} table(s) directly, e.g. ${tables.example}`);
 
-  for (const fn of ["selah.enter_viewer(uuid, text)", "selah.resolve_identity(text, text)"]) {
+  for (const fn of APP_FUNCTIONS) {
     const [can] = await db.execute<{ ok: boolean }>(
       sql`select to_regprocedure(${fn}) is not null and has_function_privilege(current_user, to_regprocedure(${fn}), 'EXECUTE') as ok`,
     );

@@ -1,22 +1,40 @@
 import { eq, sql } from "drizzle-orm";
 import { cache } from "react";
 
-import { getDb, type Db } from "@/db/client";
+import { configDb, publicDb } from "@/db/app";
+import type { Db } from "@/db/client";
 import { site } from "@/db/schema";
 
 import { DEFAULT_TRANSLATION_ID } from "./bible/import/sources";
+import type { SiteSettings } from "./site-settings";
 
 // Site-wide settings: the one row of `site`, written by the setup screen and
 // the settings page.
 
-export type Site = typeof site.$inferSelect;
+// What anyone may know of it. Never the settings, which hold the sealed AI keys.
+const siteColumns = {
+  id: site.id,
+  title: site.title,
+  handle: site.handle,
+  defaultTranslationId: site.defaultTranslationId,
+  updatedAt: site.updatedAt,
+};
+
+export type SiteRow = typeof site.$inferSelect;
+export type Site = Omit<SiteRow, "settings">;
 
 export const DEFAULT_SITE_TITLE = "Selah";
 
-// The site's settings, or undefined before setup. Read once per request.
+// The site, or undefined before setup. Read once per request.
 export const getSite = cache(async (): Promise<Site | undefined> => {
-  const rows = await getDb().select().from(site).where(eq(site.id, 1)).limit(1);
+  const rows = await publicDb().select(siteColumns).from(site).where(eq(site.id, 1)).limit(1);
   return rows[0];
+});
+
+// Its settings, for the server's own use: never for a page to print.
+export const getSiteSettings = cache(async (): Promise<SiteSettings | undefined> => {
+  const rows = await configDb().select({ settings: site.settings }).from(site).where(eq(site.id, 1)).limit(1);
+  return rows[0]?.settings;
 });
 
 // The title for page chrome. Never throws: the pages that report a database
@@ -36,7 +54,7 @@ export async function getDefaultTranslationId(): Promise<string> {
 
 export async function updateSite(
   db: Db,
-  values: Pick<Site, "title" | "handle" | "defaultTranslationId" | "settings">,
+  values: Pick<SiteRow, "title" | "handle" | "defaultTranslationId" | "settings">,
 ): Promise<void> {
   await db
     .update(site)

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { commentatorCards } from "@/lib/ask/commentators";
 import { formatReference } from "@/lib/bible/reference";
 
@@ -17,6 +17,6 @@ export async function GET(request: NextRequest) {
   if (passage instanceof Response) return passage;
 
   const { ranges, translation, t } = passage;
-  const cards = await commentatorCards(getDb(), ranges, { translationId: translation.id, t });
+  const cards = await commentatorCards(publicDb(), ranges, { translationId: translation.id, t });
   return Response.json({ reference: formatReference(ranges), cards });
 }
