@@ -11,6 +11,7 @@ import {
   saveElsewhere,
   sessionCookie,
   setItemVisibility,
+  shareWith,
   type Person,
 } from "./identities";
 
@@ -625,4 +626,51 @@ test("requests of two accounts at once are each answered as their own", async ({
     expect(body.includes(theirs)).toBe(who === "member");
   }
   await request.dispose();
+});
+
+test("a post is changed and labelled for its writer only; another signed-in reader is a visitor to it", async ({ page, context }) => {
+  const id = await makeItem(owner, { title: unique("Theirs to edit"), markdown: "Out.", visibility: "public" });
+  const path = `/p/${id.replaceAll("-", "").slice(0, 12)}`;
+  for (const [who, theirs] of [[owner, true], [member, false], [null, false]] as const) {
+    await become(context, who);
+    await page.goto(path);
+    await expect(page.locator("article, main").first()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(theirs ? 1 : 0);
+    await expect(page.locator("main [data-visibility]")).toHaveCount(theirs ? 1 : 0);
+  }
+});
+
+// Until a named reader's page exists, a grant opens no route at all.
+test("a named share shows in no feed, search, export or page, and opens no route", async ({ playwright, baseURL }) => {
+  const [title, tag] = [unique("Named share"), `s${Date.now().toString(36)}`];
+  const id = await makeItem(owner, { title, markdown: `${title} text`, tags: [{ slug: tag, name: tag }] });
+  await shareWith(id, owner, member);
+  const key = id.replaceAll("-", "").slice(0, 12);
+  for (const person of [member, null]) {
+    const request = await playwright.request.newContext({
+      baseURL,
+      extraHTTPHeaders: person ? { cookie: `authjs.session-token=${await sessionCookie(person)}` } : {},
+    });
+    for (const path of [`/p/${key}`, `/p/${key}/og.png`, `/items/${id}`, `/tag/${tag}`, `/tag/${tag}/rss.xml`, `/tag/${tag}/og.png`]) {
+      expect((await request.get(path, { maxRedirects: 0 })).status(), `${person?.email} ${path}`).toBe(404);
+    }
+    expect((await request.get(`/items/${id}/edit`, { maxRedirects: 0 })).status()).toBe(person ? 404 : 307);
+    const account: Record<string, string> = person ? { "x-selah-account": person.id } : {};
+    for (const path of [
+      "/", "/rss.xml", "/atom.xml", "/sitemap.xml", "/items", `/items?q=${encodeURIComponent(title)}`, `/items?tag=${tag}`,
+      "/highlights", `/api/editor/items?q=${encodeURIComponent(title)}`,
+    ]) {
+      const body = await (await request.get(path, { headers: account })).text();
+      // A search repeats what was asked for, in its field and in links.
+      if (path.includes("?q=") && !path.startsWith("/api")) expect(body, path).not.toContain(`${title} text`);
+      else expect(body, `${person?.email} ${path}`).not.toContain(title);
+      expect(body, path).not.toContain(key);
+    }
+    if (person) {
+      const zip = Buffer.from(await (await request.get("/export")).body()).toString("latin1");
+      expect(zip).not.toContain(key);
+      expect(zip).not.toContain(tag);
+    }
+    await request.dispose();
+  }
 });

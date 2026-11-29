@@ -4,7 +4,7 @@ import type { Db } from "../src/db/client";
 import { invite, user, userIdentity } from "../src/db/schema";
 import type { SocialSignIn } from "../src/lib/env";
 import { inviteCodeHash, newInviteCode } from "../src/lib/identity/invite-code";
-import { emailError, normalizeEmail } from "../src/lib/settings/validate";
+import { emailError, handleError, normalizeEmail, normalizeHandle } from "../src/lib/settings/validate";
 
 // What an operator does about the accounts of a hosted install, as the
 // migrating role (scripts/accounts.ts). Nothing here is imported by the app.
@@ -18,7 +18,7 @@ type Project = Pick<SocialSignIn, "issuer" | "provider">;
 export async function createInvite(
   db: Db,
   { issuer, provider }: Project,
-  input: { email: string; role: "owner" | "member"; days: number },
+  input: { email: string; role: "owner" | "member"; days: number; handle?: string },
 ): Promise<{ code: string; email: string; expiresAt: Date }> {
   const email = normalizeEmail(input.email);
   const problem = emailError(email);
@@ -26,6 +26,9 @@ export async function createInvite(
   if (!Number.isInteger(input.days) || input.days < 1 || input.days > MAX_INVITE_DAYS) {
     throw new Error(`An invite is good for 1 to ${MAX_INVITE_DAYS} days.`);
   }
+  const handle = input.handle === undefined ? null : normalizeHandle(input.handle);
+  const badHandle = handle === null ? undefined : handleError(handle);
+  if (badHandle) throw new Error(badHandle);
   const code = newInviteCode();
   const expiresAt = new Date(Date.now() + input.days * 24 * 3600_000);
   await db.transaction(async (tx) => {
@@ -35,6 +38,10 @@ export async function createInvite(
     if (input.role === "owner") {
       const [owner] = await tx.select({ id: user.id }).from(user).where(eq(user.role, "owner"));
       if (owner) throw new Error("This install has its owner.");
+    }
+    if (handle !== null) {
+      const [used] = await tx.select({ id: user.id }).from(user).where(eq(user.handle, handle));
+      if (used) throw new Error("A user has that handle.");
     }
     await tx
       .update(invite)
@@ -48,7 +55,7 @@ export async function createInvite(
           isNull(invite.revokedAt),
         ),
       );
-    await tx.insert(invite).values({ codeHash: inviteCodeHash(code), issuer, provider, email, role: input.role, expiresAt });
+    await tx.insert(invite).values({ codeHash: inviteCodeHash(code), issuer, provider, email, role: input.role, handle, expiresAt });
   });
   return { code, email, expiresAt };
 }
@@ -87,6 +94,7 @@ export async function listUsers(db: Db) {
     .select({
       id: user.id,
       email: user.email,
+      handle: user.handle,
       role: user.role,
       disabledAt: user.disabledAt,
       identities: sql<number>`count(${userIdentity.subject})::int`,

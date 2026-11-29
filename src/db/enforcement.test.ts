@@ -9,6 +9,7 @@ import { getEmbeddingStatus, runEmbeddingJob } from "@/lib/embeddings/job";
 import { getFirstBootStatus } from "@/lib/first-boot/store";
 import { listPublicItems, findByKey, findReachable } from "@/lib/items/public";
 import * as q from "@/lib/items/queries";
+import { grantShare, listShares, revokeShare } from "@/lib/items/shares";
 import { searchItems } from "@/lib/items/search";
 import { createOwner, findOwner, findOwnerByEmail, ownerExists, ownerStore, setOwnerPassword } from "@/lib/owner";
 import { itemKey } from "@/lib/public-url";
@@ -440,6 +441,8 @@ describe.skipIf(!ADMIN_URL)("the served app as selah_app", { timeout: SLOW }, ()
       expect(session?.email).toBe("a@example.test");
       const mine = viewerDb(upgraded.db, { kind: "user", userId: session!.id });
       expect((await q.getItem(mine, { ownerId: A, id }))?.markdown).toBe("a draft from before");
+      // The handle chosen at setup, not one made up.
+      expect(await mine.execute(sql`select handle from "user"`)).toEqual([{ handle: "a" }]);
       expect(await q.saveItemContent(mine, { ownerId: A, id }, { title: null, markdown: "and after", tags: [] })).toMatchObject({ ok: true });
       expect((await listPublicItems(viewerDb(upgraded.db, ANONYMOUS), {}, { limit: 5 })).total).toBe(0);
       expect(await createOwner(ownerStore(loginDb(upgraded.db)), {
@@ -467,7 +470,16 @@ describe.skipIf(!ADMIN_URL)("the served app as selah_app", { timeout: SLOW }, ()
         email: "p@example.test", password: "p", site: { title: "P", handle: "p", defaultTranslationId: "bsb", settings: {} },
       }, async () => "hash")).toBe("created");
       const owner = await findOwner(service(plainApp, "auth"));
-      expect(await resolveLocalSession(loginDb(plainApp.db), owner!.id, 1)).toBeDefined();
+      const session = await resolveLocalSession(loginDb(plainApp.db), owner!.id, 1);
+      expect(session).toBeDefined();
+      // The functions that share run as this role, which has only its carve-out.
+      await migrator.sql`insert into "user" (email, role, handle) values ('m@example.test', 'member', 'mem')`;
+      const mine = viewerDb(plainApp.db, { kind: "user", userId: session!.id });
+      const id = await q.createItem(mine, { ownerId: session!.id, kind: "note", markdown: "words", passages: [] });
+      expect(await grantShare(mine, id, "mem")).toBe(true);
+      expect((await listShares(mine, id)).map((share) => share.handle)).toEqual(["mem"]);
+      expect(await revokeShare(mine, id, "mem")).toBe(true);
+      expect(await listShares(mine, id)).toEqual([]);
       await adminSql().unsafe(`revoke selah_app from ${role}`);
     });
   });

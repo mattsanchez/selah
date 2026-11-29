@@ -1,7 +1,8 @@
-import { and, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import * as q from "@/lib/items/queries";
 import * as pub from "@/lib/items/public";
+import { grantShare, listShares, revokeShare } from "@/lib/items/shares";
 import type { VerifiedIdentity } from "@/lib/identity/verify";
 import { itemKey } from "@/lib/public-url";
 
@@ -37,11 +38,11 @@ export const identity = (
 
 // The users, reference rows and server-only rows, written by the migrating role.
 export async function seedUsers(admin: Connection["sql"]) {
-  await admin`insert into "user" (id, email, password_hash, role) values
-    (${USERS.a}, 'a@example.test', 'not-a-hash', 'owner'),
-    (${USERS.b}, 'b@example.test', null, 'member'),
-    (${USERS.c}, 'c@example.test', null, 'member'),
-    (${USERS.d}, 'unbound@example.test', null, 'member')`;
+  await admin`insert into "user" (id, email, password_hash, role, handle) values
+    (${USERS.a}, 'a@example.test', 'not-a-hash', 'owner', 'ana'),
+    (${USERS.b}, 'b@example.test', null, 'member', 'ben'),
+    (${USERS.c}, 'c@example.test', null, 'member', 'cam'),
+    (${USERS.d}, 'unbound@example.test', null, 'member', 'dee')`;
   await admin`insert into translation (id, name, abbrev, license, attribution, source_url)
     values ('bsb', 'Berean Standard Bible', 'BSB', 'Public domain', 'BSB', 'https://example.test')`;
   await admin`insert into verse (translation_id, verse_id, text) values ('bsb', 43003016, 'For God so loved the world')`;
@@ -136,13 +137,14 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   const aItems = [priv, shared, unl, pubi];
   await admin.sql`insert into item_embedding (item_id, model, text_hash, embedding)
     select id, 'm', 'h', array_fill(0.1::real, array[1024])::vector from item`;
-  await as(user(A), (tx) => tx.insert(itemShare).values({ itemId: shared, ownerId: A, recipientId: B }));
+  ok("owner shares by handle", await as(user(A), (tx) => grantShare(tx, shared, "@Ben")));
 
   // Reads, viewer by viewer.
   const viewers: [string, Viewer, string[], string[]][] = [
     // name, viewer, the items it sees, the items whose vectors it sees
     ["owner", user(A), aItems, aItems],
-    ["recipient", user(B), [shared, pubi, bpriv], [bpriv]],
+    // A share gives its recipient nothing yet: no live text, no passages, no tags.
+    ["recipient", user(B), [pubi, bpriv], [bpriv]],
     ["unrelated", user(C), [pubi], []],
     ["unrelated with the unlisted link", user(C, itemKey(unl)), [pubi, unl], []],
     ["anonymous", ANONYMOUS, [pubi], []],
@@ -287,11 +289,25 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
     as(user(A), (tx) => tx.execute(sql`update item set id = gen_random_uuid() where id = ${priv}`)),
   );
   await denied("owner moves a tag", as(user(A), (tx) => tx.execute(sql`update tag set owner_id = ${B}`)));
-  await denied(
-    "owner shares with themself",
-    as(user(A), (tx) => tx.insert(itemShare).values({ itemId: priv, ownerId: A, recipientId: A })),
-    new Set(["23514"]),
-  );
+  ok("owner shares with themself", !(await as(user(A), (tx) => grantShare(tx, priv, "ana"))));
+  ok("no one has the handle", !(await as(user(A), (tx) => grantShare(tx, priv, "nobody"))));
+  for (const typed of ["be", "ben%", "b@example.test", USERS.b, ""]) {
+    ok(`not a handle: ${typed}`, !(await as(user(A), (tx) => grantShare(tx, priv, typed))));
+  }
+  ok("owner shares B's item by handle", !(await as(user(A), (tx) => grantShare(tx, bpriv, "cam"))));
+  for (const [name, who] of [["recipient", B], ["unrelated", C]] as const) {
+    ok(`${name}: re-share by handle`, !(await as(user(who), (tx) => grantShare(tx, shared, "dee"))));
+    ok(`${name}: lists A's shares`, (await as(user(who), (tx) => listShares(tx, shared))).length === 0);
+    ok(`${name}: revokes by handle`, !(await as(user(who), (tx) => revokeShare(tx, shared, "ben"))));
+  }
+  await denied("anonymous: grant_share", as(ANONYMOUS, (tx) => grantShare(tx, shared, "cam")));
+  await denied("anonymous: item_shares", as(ANONYMOUS, (tx) => listShares(tx, shared)));
+  await denied("anonymous: revoke_share", as(ANONYMOUS, (tx) => revokeShare(tx, shared, "ben")));
+  ok("shared twice is shared once", await as(user(A), (tx) => grantShare(tx, shared, "ben")));
+  const named = await as(user(A), (tx) => listShares(tx, shared));
+  ok("owner lists shares, as handles", same(named.map((share) => share.handle), ["ben"]), named);
+  const handles = await rows(user(A), 'select handle as id from "user"');
+  ok("only one's own handle", same(handles, ["ana"]), handles);
   await denied(
     "owner shares B's item",
     as(user(A), (tx) => tx.insert(itemShare).values({ itemId: bpriv, ownerId: A, recipientId: C })),
@@ -328,16 +344,16 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   const loaded = await as(user(C), (tx) => q.loadItems(tx, [...aItems, bpriv]));
   ok("loadItems of any ids, unrelated", same(loaded.map((i) => i.id), [pubi]));
   const [forB] = await as(user(B), (tx) => q.loadItems(tx, [shared]));
-  ok("recipient reads the shared text", forB?.markdown === "new text", forB?.markdown);
-  ok("recipient reads its tags", forB?.tags.length === 2, forB?.tags);
+  ok("recipient reads no live text", forB === undefined, forB);
   const reach = await as(user(B), (tx) => pub.findReachable(tx, shared, { ownerId: B }));
-  ok("findReachable does not yet know shares (route gap, PR 5)", reach === undefined);
+  ok("findReachable does not open a share", reach === undefined);
+  const byShareKey = await as(user(B, itemKey(shared)), (tx) => pub.findByKey(tx, itemKey(shared), { ownerId: B }));
+  ok("findByKey does not open a share", byShareKey.length === 0);
 
   // Revocation takes effect on the next query.
-  const revoke = await as(user(A), (tx) =>
-    tx.delete(itemShare).where(and(eq(itemShare.itemId, shared), eq(itemShare.recipientId, B))).returning(),
-  );
-  ok("owner revokes", revoke.length === 1);
+  ok("owner revokes", await as(user(A), (tx) => revokeShare(tx, shared, "ben")));
+  ok("revoked twice", !(await as(user(A), (tx) => revokeShare(tx, shared, "ben"))));
+  ok("revoked: share row gone", (await rows(user(B), "select item_id as id from item_share")).length === 0);
   ok("revoked: item gone", !(await rows(user(B), "select id from item")).includes(shared));
   ok("revoked: loadItems", (await as(user(B), (tx) => q.loadItems(tx, [shared]))).length === 0);
   const tagsAfter = await rows(user(B), "select id from tag");
@@ -349,6 +365,8 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   ok("another provider", (await resolveIdentity(app.db, identity(SUBJECTS.a, "google"))) === undefined);
   await admin.sql`update "user" set disabled_at = now() where id = ${USERS.b}`;
   ok("disabled user", (await resolveIdentity(app.db, identity(SUBJECTS.b))) === undefined);
+  await denied("disabled user: enter_viewer", rows(user(B), "select id from item"));
+  ok("disabled user: not shared with", !(await as(user(A), (tx) => grantShare(tx, shared, "ben"))));
   await admin.sql`update "user" set disabled_at = null where id = ${USERS.b}`;
 
   // Deleting cascades through the policies, as the owner.

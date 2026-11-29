@@ -9,6 +9,7 @@ import { getOwner } from "@/lib/auth/owner";
 import { requestDb } from "@/lib/auth/viewer";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { formatReference } from "@/lib/bible/reference";
+import { getItem } from "@/lib/items/queries";
 import { editItemPath } from "@/lib/items-url";
 import { entryDescription, permalinkKey, publicEntries, resolvePermalink } from "@/lib/public-feed";
 import { publicMetadata } from "@/lib/public-metadata";
@@ -34,7 +35,9 @@ const load = cache(async (segment: string) => {
   const found = await resolvePermalink(db, decoded, { ownerId: owner?.id });
   if (!found) return undefined;
   const [entry] = await publicEntries(db, [found.item]);
-  return { ...found, entry, owner };
+  // Whoever else is signed in is a visitor here.
+  const mine = owner ? (await getItem(db, { ownerId: owner.id, id: found.item.id })) !== undefined : false;
+  return { ...found, entry, mine };
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -75,7 +78,7 @@ const link =
 export default async function PermalinkPage({ params }: Props) {
   const loaded = await load((await params).slug);
   if (!loaded) notFound();
-  const { entry, owner, canonical } = loaded;
+  const { entry, mine, canonical } = loaded;
   const { item } = entry;
   if (!canonical) permanentRedirect(permalinkPath(item));
   const titled = item.kind === "reflection" && item.title;
@@ -92,7 +95,7 @@ export default async function PermalinkPage({ params }: Props) {
             headingLevel={1}
             tagHref={(slug) => tagPath(slug)}
             status={
-              owner && (
+              mine && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span data-visibility={item.visibility}>{STATUS[item.visibility]}</span>

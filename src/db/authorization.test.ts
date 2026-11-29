@@ -1,6 +1,6 @@
 import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import * as q from "@/lib/items/queries";
 import { verifyToken } from "@/lib/identity/verify";
@@ -194,7 +194,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         "item_embedding/selah_user": "DELETE,INSERT,SELECT,UPDATE",
         "item_passage/selah_anon": "SELECT",
         "item_passage/selah_user": "DELETE,INSERT,SELECT",
-        "item_share/selah_user": "DELETE,INSERT,SELECT",
+        "item_share/selah_user": "DELETE,SELECT",
         "item_tag/selah_anon": "SELECT",
         "item_tag/selah_user": "DELETE,INSERT,SELECT",
         "tag/selah_anon": "SELECT",
@@ -222,7 +222,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { table: "site", role: "selah_config", privilege: "SELECT", columns: "id,settings" },
         { table: "site", role: "selah_user", privilege: "SELECT", columns: "default_translation_id,handle,id,title,updated_at" },
         { table: "user", role: "selah_auth", privilege: "SELECT", columns: "email,id,password_hash,role,session_version" },
-        { table: "user", role: "selah_user", privilege: "SELECT", columns: "created_at,email,id,role" },
+        { table: "user", role: "selah_user", privilege: "SELECT", columns: "created_at,email,handle,id,role" },
       ]);
     });
 
@@ -247,13 +247,17 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "end_session", definer: true, callers: ["selah_app"] },
         { name: "enter_service", definer: false, callers: ["selah_app"] },
         { name: "enter_viewer", definer: false, callers: ["selah_app"] },
+        { name: "grant_share", definer: true, callers: ["selah_user"] },
         { name: "is_active_owner", definer: true, callers: ["selah_app"] },
+        { name: "is_active_user", definer: true, callers: ["selah_app"] },
+        { name: "item_shares", definer: true, callers: ["selah_user"] },
         { name: "link_key", definer: false, callers: ["selah_anon", "selah_user"] },
         { name: "owner_exists", definer: true, callers: ["selah_app"] },
         { name: "owns_tag", definer: true, callers: ["selah_user"] },
         { name: "resolve_identity", definer: true, callers: ["selah_app"] },
         { name: "resolve_local_session", definer: true, callers: ["selah_app"] },
         { name: "resolve_session", definer: true, callers: ["selah_app"] },
+        { name: "revoke_share", definer: true, callers: ["selah_user"] },
         { name: "viewer", definer: false, callers: ["selah_anon", "selah_user"] },
       ]);
       for (const fn of functions) expect(fn.config, fn.name).toContain('search_path=""');
@@ -332,7 +336,12 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       ["item_own open to all", `drop policy item_own on item; create policy item_own on item for select to selah_user using (true)`, "unrelated: items"],
       ["RLS off on item", `alter table item disable row level security`, "anonymous: items"],
       ["unlisted without its key", `drop policy item_link on item; create policy item_link on item for select to selah_anon, selah_user using (visibility = 'unlisted')`, "anonymous: items"],
-      ["no share policy", `drop policy item_shared on item`, "recipient: items"],
+      [
+        "a share gives the live text",
+        `create policy item_shared on item for select to selah_user using (exists (
+         select 1 from item_share s where s.item_id = item.id and s.recipient_id = selah.viewer()))`,
+        "recipient: items",
+      ],
       [
         "owner_id writable",
         `grant update (owner_id) on item to selah_user; drop policy item_update on item;
@@ -341,7 +350,41 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       ],
       ["passages of any item", `drop policy child_read on item_passage; create policy child_read on item_passage for select to selah_anon, selah_user using (true)`, "anonymous: item_passage"],
       ["tags of any item", `drop policy tag_on_visible on tag; create policy tag_on_visible on tag for select to selah_anon, selah_user using (true)`, "anonymous: tags"],
-      ["anyone grants a share", `drop policy share_grant on item_share; create policy share_grant on item_share for insert to selah_user with check (true)`, "re-share"],
+      [
+        "anyone grants a share",
+        `grant insert on item_share to selah_user; create policy share_grant on item_share for insert to selah_user with check (true)`,
+        "re-share",
+      ],
+      [
+        "any item shareable by handle",
+        `create or replace function selah.grant_share(p_item uuid, p_handle text) returns boolean
+         language plpgsql volatile security definer set search_path = '' as
+         $$ begin insert into public.item_share (item_id, owner_id, recipient_id)
+            select i.id, i.owner_id, u.id from public.item i, public."user" u where i.id = p_item and u.handle = p_handle and u.id <> i.owner_id
+            on conflict do nothing; return found; end $$`,
+        "re-share by handle",
+      ],
+      [
+        "anyone lists an item's shares",
+        `create or replace function selah.item_shares(p_item uuid) returns table (handle text, created_at timestamptz)
+         language sql stable security definer set search_path = '' as
+         $$ select u.handle, s.created_at from public.item_share s join public."user" u on u.id = s.recipient_id where s.item_id = p_item $$`,
+        "lists A's shares",
+      ],
+      [
+        "anyone revokes by handle",
+        `create or replace function selah.revoke_share(p_item uuid, p_handle text) returns boolean
+         language plpgsql volatile security definer set search_path = '' as
+         $$ begin delete from public.item_share s using public."user" u
+            where u.id = s.recipient_id and u.handle = p_handle and s.item_id = p_item; return found; end $$`,
+        "revokes by handle",
+      ],
+      [
+        "disabled users may act",
+        `create or replace function selah.is_active_user(p_user uuid) returns boolean
+         language sql stable security definer set search_path = '' as $$ select true $$`,
+        "disabled user: enter_viewer",
+      ],
       ["anyone revokes a share", `drop policy share_revoke on item_share; create policy share_revoke on item_share for delete to selah_user using (true)`, "revoke A's share"],
       [
         "another's tag attachable",
@@ -363,6 +406,11 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         "disabled user",
       ],
     ];
+
+    // Each has databases of its own: left open, their connections fill the cluster.
+    afterEach(async () => {
+      await Promise.all(connections.splice(0).map((connection) => connection.end()));
+    });
 
     it.each(mutations)("%s", SLOW, async (_, mutation, expected) => {
       const name = await clone("weak");

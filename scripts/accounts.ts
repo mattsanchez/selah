@@ -8,7 +8,7 @@ import { createInvite, listInvites, listUsers, revokeInvite, setDisabled } from 
 // The accounts of a hosted install, from an operator's machine, with the
 // migrating role's DATABASE_URL: see docs/social-sign-in.md.
 const USAGE = `Usage:
-  pnpm accounts invite <email> [--days 7] [--owner]   make an invite and print its link, once
+  pnpm accounts invite <email> [--handle ana] [--days 7] [--owner]   make an invite and print its link, once
   pnpm accounts invites                               list invites
   pnpm accounts revoke <invite id>
   pnpm accounts users                                 list users
@@ -17,7 +17,7 @@ const USAGE = `Usage:
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
-  options: { days: { type: "string", default: "7" }, owner: { type: "boolean", default: false } },
+  options: { days: { type: "string", default: "7" }, owner: { type: "boolean", default: false }, handle: { type: "string" } },
 });
 const [command, argument] = positionals;
 
@@ -39,6 +39,7 @@ async function run(): Promise<void> {
         email: argument,
         role: values.owner ? "owner" : "member",
         days: Number(values.days),
+        handle: values.handle,
       });
       console.log(`For ${email}, with ${social.provider}, until ${expiresAt.toISOString()}:\n`);
       console.log(`  ${inviteLink(publicUrl()!, code)}\n`);

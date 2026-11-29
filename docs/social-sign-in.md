@@ -45,6 +45,7 @@ An operator makes them with the migrating login, and these settings:
 
 ```sh
 pnpm accounts invite ana@example.org            # prints a link, once; 7 days, or --days 1 to 30
+pnpm accounts invite ana@example.org --handle ana   # what others type to share with them
 pnpm accounts invite ana@example.org --owner    # the install's owner, when it has none
 pnpm accounts invites
 pnpm accounts revoke <invite id>
@@ -61,7 +62,7 @@ The code is after the link's `#`, which browsers send to no server. The page mov
 - the invite is for this issuer, this provider and this email address, **as the provider itself says and says it has verified**. It is read from Supabase's record of the sign-in, not from the token or from anything the person can edit;
 - the session was not signed out;
 - the identity has no user, disabled ones included;
-- no user has the email address;
+- no user has the email address, or the invite's handle;
 - for an owner, there is none.
 
 It then makes a **new** user and binds the identity to it. It never finds one: an email address says who may use an invite, and never who someone is. Moving existing writing to a social account is a later, explicit operation.
@@ -84,7 +85,6 @@ Supabase's HTTP API is called directly (`src/lib/identity/supabase.ts`, four cal
 - **A refresh that crosses a sign-in** on the same browser can put the earlier, ended session's cookie back. The person is then signed out, and not someone else.
 - **An invite is as safe as the email address** at the provider: whoever can sign in to the provider with that address, verified, and has the link, can accept it. The account is then theirs by subject, whatever becomes of the address.
 - **There is no page to manage accounts** and no way to change which identity a user has.
-- **A member sees the "Edit" link on the owner's public posts**; following it finds nothing. That changes with sharing.
 
 ## Tests
 

@@ -119,6 +119,26 @@ describe.skipIf(!ADMIN_URL)("invite-only enrollment", { timeout: SLOW }, () => {
     ).rejects.toMatchObject(denied);
   });
 
+  it("gives the new user the invite's handle, or one that says nothing of them; a taken one is refused", async () => {
+    const invited = async (handle?: string) => {
+      const [email, who] = [newEmail(), someone()];
+      const { code } = await createInvite(admin.db, project, { email, role: "member", days: 7, handle });
+      return { email, who, code, accepted: () => accept(who, code, email) };
+    };
+    const handleOf = async (email: string) => (await admin.sql`select handle from "user" where email = ${email}`)[0]?.handle;
+    const [first, second] = [await invited("@Eve"), await invited("eve")];
+    expect(await first.accepted()).toBe(true);
+    expect(await handleOf(first.email)).toBe("eve");
+    expect(await second.accepted()).toBe(false);
+    expect(await handleOf(second.email)).toBeUndefined();
+    expect(await invitesOpen(second.email)).toBe(1);
+    await expect(invited("eve")).rejects.toThrow(/handle/);
+    await expect(invited("no spaces")).rejects.toThrow(/lowercase/);
+    const unnamed = await invited();
+    expect(await unnamed.accepted()).toBe(true);
+    expect(await handleOf(unnamed.email)).toMatch(/^u[0-9a-f]{12}$/);
+  });
+
   it("keeps no code, only its hash", async () => {
     const { code } = await open(newEmail());
     const rows = await admin.sql`select * from invite`;
