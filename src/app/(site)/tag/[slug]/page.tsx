@@ -4,7 +4,7 @@ import { cache } from "react";
 
 import { Masthead } from "@/components/site/masthead";
 import { PublicFeed } from "@/components/site/public-feed";
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { listPublicItems, publicTag } from "@/lib/items/public";
 import { tagSlug } from "@/lib/items/tags";
 import { publicEntries } from "@/lib/public-feed";
@@ -21,7 +21,7 @@ const first = (value: string | string[] | undefined) =>
 const load = cache(async (segment: string) => {
   const typed = decodeSegment(segment);
   const slug = tagSlug(typed);
-  const tag = slug ? await publicTag(getDb(), slug) : undefined;
+  const tag = slug ? await publicTag(publicDb(), slug) : undefined;
   return tag && { tag, canonical: typed === tag.slug };
 });
 
@@ -49,7 +49,7 @@ export default async function TagPage({ params, searchParams }: Props) {
   const page = parsePage(first((await searchParams).page));
   if (!loaded.canonical) redirect(tagPath(tag.slug, page));
 
-  const db = getDb();
+  const db = publicDb();
   const results = await listPublicItems(
     db,
     { tag: tag.slug },

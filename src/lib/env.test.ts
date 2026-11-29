@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
+import { appEnvironment, appUrl } from "../../scripts/app-login";
 import {
+  appDatabaseUrl,
   databaseUrl,
   DEFAULT_DATABASE_URL,
   emailConfig,
+  hostedProblems,
   magicLinkEnabled,
   publicUrl,
 } from "./env";
@@ -17,6 +20,59 @@ describe("databaseUrl", () => {
   it("uses DATABASE_URL when set", () => {
     const url = "postgres://u:p@db.example:5433/other";
     expect(databaseUrl({ DATABASE_URL: url })).toBe(url);
+  });
+});
+
+describe("the served app's login", () => {
+  const migrating = "postgres://selah:s%40cret@db:5432/selah";
+
+  it("has no default and never falls back to the migrating role's", () => {
+    expect(() => appDatabaseUrl({})).toThrow(/SELAH_APP_DATABASE_URL/);
+    expect(() => appDatabaseUrl({ DATABASE_URL: migrating })).toThrow(/SELAH_APP_DATABASE_URL/);
+  });
+
+  it("is derived as selah_app on the same database, the same way every time", () => {
+    const url = new URL(appUrl({ DATABASE_URL: migrating }));
+    expect([url.username, url.host, url.pathname]).toEqual(["selah_app", "db:5432", "/selah"]);
+    expect(url.password).toMatch(/^[0-9a-f]{48}$/);
+    expect(appUrl({ DATABASE_URL: migrating })).toBe(url.toString());
+    expect(appUrl({ DATABASE_URL: "postgres://selah:other@db:5432/selah" })).not.toBe(url.toString());
+  });
+
+  it("is never derived from a login without a password, or for a hosted install", () => {
+    expect(() => appUrl({ DATABASE_URL: "postgres://selah@db/selah" })).toThrow(/no password/);
+    expect(() => appUrl({ DATABASE_URL: migrating, SELAH_HOSTED: "1" })).toThrow(/must be set/);
+  });
+
+  it("is all the app's environment holds", () => {
+    const env = appEnvironment({ NODE_ENV: "test", DATABASE_URL: migrating, KEPT: "1" });
+    expect(env.DATABASE_URL).toBe("");
+    expect(env.KEPT).toBe("1");
+    expect(JSON.stringify(env)).not.toContain("s%40cret");
+  });
+});
+
+describe("hostedProblems", () => {
+  const good = {
+    SELAH_SECRET: "x",
+    SELAH_URL: "https://selah.example",
+    AI_PROVIDER: "none",
+    SELAH_APP_DATABASE_URL: "postgres://selah_app.ref:p@pooler:5432/postgres?sslmode=verify-full",
+  };
+
+  it("accepts a complete environment, and names each thing missing or unsafe", () => {
+    expect(hostedProblems(good)).toEqual([]);
+    for (const [key, value] of [
+      ["SELAH_SECRET", ""],
+      ["SELAH_URL", "http://selah.example"],
+      ["AI_PROVIDER", ""],
+      ["DATABASE_URL", "postgres://postgres:p@db/postgres"],
+      ["SELAH_APP_DATABASE_URL", "postgres://selah_app:p@db/postgres?sslmode=require"],
+    ]) {
+      const problems = hostedProblems({ ...good, [key]: value });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toContain(key);
+    }
   });
 });
 

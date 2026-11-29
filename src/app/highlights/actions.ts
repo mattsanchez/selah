@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { requireOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { parseReference } from "@/lib/bible/reference";
@@ -60,7 +60,7 @@ export async function createHighlightAction(
   };
   const values = { color: input.color, note: input.note };
 
-  const db = getDb();
+  const db = ownerDb(owner);
   const translations = await listTranslations(db);
   const valid = validateNewHighlight(
     input,
@@ -103,7 +103,7 @@ export async function updateHighlightAction(
   if (!UUID.test(id)) return { values: input, formError: GONE };
 
   const updated = await updateItem(
-    getDb(),
+    ownerDb(owner),
     { ownerId: owner.id, id, kind: "highlight" },
     valid.value,
   );
@@ -115,6 +115,6 @@ export async function updateHighlightAction(
 export async function deleteHighlightAction(form: FormData): Promise<void> {
   const owner = await requireOwner();
   const id = text(form, "id");
-  if (UUID.test(id)) await deleteItem(getDb(), { ownerId: owner.id, id, kind: "highlight" });
+  if (UUID.test(id)) await deleteItem(ownerDb(owner), { ownerId: owner.id, id, kind: "highlight" });
   revalidateHighlights();
 }

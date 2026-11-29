@@ -10,7 +10,7 @@ import { ReaderShell } from "@/components/reader/reader-shell";
 import { TranslationPicker } from "@/components/reader/translation-picker";
 import { StudyPanel, type PanelFootnotes } from "@/components/study/study-panel";
 import { VerseSelect } from "@/components/study/verse-select";
-import { getDb } from "@/db/client";
+import { ownerDb, publicDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { getOwner } from "@/lib/auth/owner";
 import { layoutParallel, layoutPassage } from "@/lib/bible/layout";
@@ -65,7 +65,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
   }
   const { ranges } = parsed;
 
-  const db = getDb();
+  const db = publicDb();
   const defaultId = await getDefaultTranslationId();
   const translations = await listTranslations(db, defaultId);
   const selectedIds = selectTranslations(
@@ -127,7 +127,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
   // The owner's highlights on the passage. A highlight is on verse ids, so
   // it shows in every translation that has the verse.
   const highlights = owner
-    ? await itemsOnPassage(db, { ownerId: owner.id, kind: "highlight", ranges })
+    ? await itemsOnPassage(ownerDb(owner), { ownerId: owner.id, kind: "highlight", ranges })
     : [];
   const placed = placeHighlights(
     highlights,
@@ -161,7 +161,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
   } else if (verseId !== undefined) {
     // What the owner has written on the selected verses.
     const written = owner
-      ? (await itemsOnPassage(db, { ownerId: owner.id, ranges: selection })).filter(
+      ? (await itemsOnPassage(ownerDb(owner), { ownerId: owner.id, ranges: selection })).filter(
           (item) => item.kind !== "highlight",
         )
       : [];

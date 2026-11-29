@@ -21,7 +21,7 @@ import {
   urlFor,
   type Connection,
 } from "./testing/scratch";
-import { ANONYMOUS, asViewer, resolveIdentity, ViewerError, type ResolvedUserId } from "./viewer";
+import { ANONYMOUS, asViewer, resolveIdentity, viewerDb, ViewerError, type ResolvedUserId } from "./viewer";
 
 // The database authorization of drizzle/0011_authorization.sql, proved on a
 // real Postgres with real, non-bypassing roles. Needs a disposable cluster:
@@ -31,6 +31,7 @@ import { ANONYMOUS, asViewer, resolveIdentity, ViewerError, type ResolvedUserId 
 
 const REQUIRED = process.env.SELAH_AUTHZ_REQUIRED === "1";
 const LAST_LEGACY_MIGRATION = "0010_item_save_token";
+const ROLES = "selah_user, selah_anon, selah_auth, selah_config, selah_admin, selah_job";
 const SLOW = { timeout: 180_000 };
 
 it.runIf(REQUIRED && !ADMIN_URL)("has a scratch cluster to run on", () => {
@@ -124,7 +125,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     });
 
     it("leaves no carve-out policy, since its migrator bypasses row-level security", async () => {
-      expect(await asAdmin(name).sql`select 1 from pg_policies where policyname = 'legacy_runtime'`).toEqual([]);
+      expect(await asAdmin(name).sql`select 1 from pg_policies where policyname in ('legacy_runtime', 'migrating_role')`).toEqual([]);
     });
 
     it("passes the allow/deny matrix", SLOW, async () => {
@@ -150,18 +151,22 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       expect(await tablesWithoutForcedRls(asAdmin(base))).toEqual([]);
     });
 
-    it("writes policies only for the two viewer roles, and adds no carve-out", async () => {
+    it("writes policies only for the viewer and service roles, and adds no carve-out", async () => {
       const policies = await asAdmin(base).sql<{ tablename: string; policyname: string; roles: string[] }[]>`
         select tablename, policyname, roles::text[] as roles from pg_policies where schemaname = 'public'`;
       expect(policies.length).toBeGreaterThan(0);
       for (const policy of policies) {
-        expect(policy.roles.every((role) => role === "selah_user" || role === "selah_anon"), policy.policyname).toBe(true);
+        expect(policy.roles.every((role) => /^selah_(user|anon|auth|config|admin|job)$/.test(role)), policy.policyname).toBe(true);
+        // A service's policy is its own: none is shared with a viewer.
+        const services = policy.roles.filter((role) => !/^selah_(user|anon)$/.test(role));
+        expect(services.length === 0 || policy.roles.length === 1, policy.policyname).toBe(true);
       }
     });
 
     it("grants exactly these table privileges, and no more", async () => {
       const rows = await asAdmin(base).sql<{ table: string; role: string; privileges: string }[]>`
-        with roles(role) as (values ('selah_anon'), ('selah_user'), ('selah_app')),
+        with roles(role) as (values ('selah_anon'), ('selah_user'), ('selah_app'),
+          ('selah_auth'), ('selah_config'), ('selah_admin'), ('selah_job')),
         privileges(privilege) as (values ('SELECT'), ('INSERT'), ('UPDATE'), ('DELETE'), ('TRUNCATE'), ('REFERENCES'), ('TRIGGER'))
         select c.relname as table, r.role,
           string_agg(p.privilege, ',' order by p.privilege) filter (where has_table_privilege(r.role, c.oid, p.privilege)) as privileges
@@ -174,8 +179,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         select table_name as table, grantee as role, privilege_type as privilege,
           string_agg(column_name, ',' order by column_name) as columns
         from information_schema.column_privileges
-        where table_schema = 'public' and grantee in ('selah_anon', 'selah_user', 'selah_app', 'PUBLIC')
-          and (table_name, privilege_type) in (('site', 'SELECT'), ('user', 'SELECT'), ('item', 'UPDATE'))
+        where table_schema = 'public' and (grantee like 'selah\\_%' or grantee = 'PUBLIC')
+          and (table_name, privilege_type) in (('site', 'SELECT'), ('site', 'UPDATE'), ('user', 'SELECT'), ('item', 'UPDATE'))
         group by 1, 2, 3 order by 1, 2, 3`;
       const reference = { selah_anon: "SELECT", selah_user: "SELECT" };
       expect(Object.fromEntries(rows.map((row) => [`${row.table}/${row.role}`, row.privileges]))).toEqual({
@@ -194,6 +199,15 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         "item_tag/selah_user": "DELETE,INSERT,SELECT",
         "tag/selah_anon": "SELECT",
         "tag/selah_user": "DELETE,INSERT,SELECT",
+        "ask_answer/selah_admin": "DELETE,INSERT,SELECT,UPDATE",
+        "ask_usage/selah_admin": "INSERT,SELECT,UPDATE",
+        "boot_step/selah_config": "SELECT",
+        "embedding_job/selah_job": "INSERT,SELECT,UPDATE",
+        "passage_embedding/selah_job": "DELETE,INSERT,SELECT,UPDATE",
+        "site/selah_admin": "SELECT",
+        "translation/selah_job": "SELECT",
+        "verification_token/selah_auth": "DELETE,INSERT,SELECT",
+        "verse/selah_job": "SELECT",
       });
       expect(columns).toEqual([
         {
@@ -202,8 +216,12 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
           privilege: "UPDATE",
           columns: "color,markdown,note,published_at,save_token,title,updated_at,visibility",
         },
+        { table: "site", role: "selah_admin", privilege: "SELECT", columns: "default_translation_id,handle,id,settings,title,updated_at" },
+        { table: "site", role: "selah_admin", privilege: "UPDATE", columns: "default_translation_id,handle,settings,title,updated_at" },
         { table: "site", role: "selah_anon", privilege: "SELECT", columns: "default_translation_id,handle,id,title,updated_at" },
+        { table: "site", role: "selah_config", privilege: "SELECT", columns: "id,settings" },
         { table: "site", role: "selah_user", privilege: "SELECT", columns: "default_translation_id,handle,id,title,updated_at" },
+        { table: "user", role: "selah_auth", privilege: "SELECT", columns: "email,id,password_hash,role,session_version" },
         { table: "user", role: "selah_user", privilege: "SELECT", columns: "created_at,email,id,role" },
       ]);
     });
@@ -213,7 +231,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: string; definer: boolean; config: string[] | null; callers: string[] }[]
       >`
         select p.proname as name, p.prosecdef as definer, p.proconfig as config,
-          array(select r from unnest(array['PUBLIC', 'selah_anon', 'selah_user', 'selah_app']) r
+          array(select r from unnest(array['PUBLIC', 'selah_anon', 'selah_user', 'selah_app',
+                  'selah_auth', 'selah_config', 'selah_admin', 'selah_job']) r
                 where case when r = 'PUBLIC'
                   then exists (select from aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
                                where a.grantee = 0 and a.privilege_type = 'EXECUTE')
@@ -221,10 +240,15 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'selah' order by 1`;
       expect(functions.map(({ name, definer, callers }) => ({ name, definer, callers }))).toEqual([
+        { name: "create_owner", definer: true, callers: ["selah_app"] },
+        { name: "enter_service", definer: false, callers: ["selah_app"] },
         { name: "enter_viewer", definer: false, callers: ["selah_app"] },
+        { name: "is_active_owner", definer: true, callers: ["selah_app"] },
         { name: "link_key", definer: false, callers: ["selah_anon", "selah_user"] },
+        { name: "owner_exists", definer: true, callers: ["selah_app"] },
         { name: "owns_tag", definer: true, callers: ["selah_user"] },
         { name: "resolve_identity", definer: true, callers: ["selah_app"] },
+        { name: "resolve_local_session", definer: true, callers: ["selah_app"] },
         { name: "viewer", definer: false, callers: ["selah_anon", "selah_user"] },
       ]);
       for (const fn of functions) expect(fn.config, fn.name).toContain('search_path=""');
@@ -236,7 +260,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         select rolname, rolsuper, rolbypassrls, rolcreaterole, rolcreatedb, rolreplication, rolinherit
         from pg_roles where rolname like 'selah\\_%' order by 1`;
       expect(roles).toEqual(
-        ["selah_anon", "selah_app", "selah_user"].map((rolname) => ({
+        ["selah_admin", "selah_anon", "selah_app", "selah_auth", "selah_config", "selah_job", "selah_user"].map((rolname) => ({
           rolname,
           rolsuper: false,
           rolbypassrls: false,
@@ -254,10 +278,14 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
           -- the logins these tests make for themselves
           and m.rolname not like 'authz\\_%'
         order by 1, 2`;
-      expect(members).toEqual([
-        { role: "selah_anon", member: "selah_app", inherit_option: false, set_option: true },
-        { role: "selah_user", member: "selah_app", inherit_option: false, set_option: true },
-      ]);
+      expect(members).toEqual(
+        ["selah_admin", "selah_anon", "selah_auth", "selah_config", "selah_job", "selah_user"].map((role) => ({
+          role,
+          member: "selah_app",
+          inherit_option: false,
+          set_option: true,
+        })),
+      );
       const canCreate = await admin`
         select r.rolname, n.nspname from pg_roles r cross join pg_namespace n
         where r.rolname like 'selah\\_%' and n.nspname in ('public', 'selah', 'drizzle')
@@ -275,7 +303,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       const name = await database("second");
       await migrateTo(urlFor(name));
       const [{ n }] = await asAdmin(name).sql`select count(*)::int as n from pg_roles where rolname like 'selah\\_%'`;
-      expect(n).toBe(3);
+      expect(n).toBe(7);
     });
   });
 
@@ -416,7 +444,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       expect(seen.map((row) => row.id)).toEqual([ids.public]);
     });
 
-    it("as a table owner that cannot bypass row-level security: keeps that role working until the cutover", SLOW, async () => {
+    it("as a table owner that cannot bypass row-level security: keeps that role able to migrate and import", SLOW, async () => {
       const role = "authz_legacy_owner";
       const password = await ensureRole(role, "login createrole nobypassrls nosuperuser nocreatedb");
       const name = await database("legacy", { owner: role });
@@ -431,12 +459,12 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
 
       const admin = asAdmin(name);
       const carveOuts = await admin.sql<{ roles: string[] }[]>`
-        select distinct roles::text[] as roles from pg_policies where policyname = 'legacy_runtime'`;
+        select distinct roles::text[] as roles from pg_policies where policyname in ('legacy_runtime', 'migrating_role')`;
       expect(carveOuts).toEqual([{ roles: [role] }]);
       const [{ uncovered }] = await admin.sql`
         select count(*)::int as uncovered from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where n.nspname = 'public' and c.relkind = 'r'
-          and not exists (select from pg_policies p where p.tablename = c.relname and p.policyname = 'legacy_runtime')`;
+          and not exists (select from pg_policies p where p.tablename = c.relname and p.policyname in ('legacy_runtime', 'migrating_role'))`;
       expect(uncovered).toBe(0);
       // The carve-out is that role's alone: viewers are still held to the policies.
       const seen = await asViewer(asApp(name).db, ANONYMOUS, (tx) => tx.execute<{ id: string }>(sql`select id from item`));
@@ -494,16 +522,31 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       await expect(app.db.execute(sql`select 1 from item`)).rejects.toMatchObject({ cause: { code: "42501" } });
     });
 
-    it("refuses to act for anyone on a connection that a session-level SET leaked into", async () => {
-      for (const leak of ["set role selah_user", `set selah.user_id = '${USERS.b}'`]) {
+    it("starts clean on a connection that a session-level SET leaked into", async () => {
+      for (const leak of ["set role selah_user", `set selah.user_id = '${USERS.b}'`, "set selah.link_key = '0123456789ab'"]) {
         const app = asApp(name, 1);
-        await asViewer(app.db, ANONYMOUS, (tx) => tx.execute(sql.raw(leak)));
-        await expect(
-          asViewer(app.db, { kind: "user", userId: A }, (tx) => tx.execute(sql`select 1`)),
-        ).rejects.toMatchObject({ cause: { code: "42501" } });
+        const leakNow = () => asViewer(app.db, ANONYMOUS, (tx) => tx.execute(sql.raw(leak)));
+        await leakNow();
+        expect(await state(app)).not.toEqual(clean);
+        // The database refuses to build on it...
+        await expect(app.db.execute(sql`select selah.enter_viewer(null, null)`)).rejects.toMatchObject({
+          cause: { code: "42501" },
+        });
         if (leak.startsWith("set role")) {
           expect((await roleProblems(app.db)).problems.join("\n")).toMatch(/already switched/);
         }
+        // ...and the app's next unit of work clears it, and acts for its own viewer alone.
+        const seen = await viewerDb(app.db, { kind: "user", userId: A }).execute<{ who: string; key: string }>(
+          sql`select selah.viewer()::text as who, coalesce(selah.link_key(), '') as key`,
+        );
+        expect([...seen]).toEqual([{ who: A, key: "" }]);
+        expect(await state(app)).toEqual(clean);
+        // Cleared by a unit of work that fails, too, for the one after it.
+        await leakNow();
+        await expect(viewerDb(app.db, ANONYMOUS).execute(sql`select 1 / 0`)).rejects.toThrow();
+        const anonymous = await viewerDb(app.db, ANONYMOUS).execute(sql`select 1 from item where owner_id = ${B}`);
+        expect(anonymous).toHaveLength(0);
+        expect(await state(app)).toEqual(clean);
         await app.end();
       }
     });
@@ -632,12 +675,14 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       expect(inside.problems.join("\n")).toMatch(/already switched/);
     });
 
-    it("refuses a login that owns a table, or can become a role beyond the two viewer roles", async () => {
+    it("refuses a login that owns a table, or can become a role beyond the app's", async () => {
       const name = await clone("roles");
       const password = await ensureRole("authz_unsafe_login", "login noinherit nobypassrls nosuperuser nocreaterole nocreatedb");
       const admin = asAdmin(name).sql;
-      await admin.unsafe("grant selah_user, selah_anon to authz_unsafe_login");
-      await admin.unsafe("grant execute on function selah.enter_viewer(uuid, text), selah.resolve_identity(text, text) to authz_unsafe_login");
+      await admin.unsafe(`grant ${ROLES} to authz_unsafe_login`);
+      await admin.unsafe(`grant execute on function selah.enter_viewer(uuid, text), selah.resolve_identity(text, text),
+        selah.enter_service(text, uuid), selah.is_active_owner(uuid), selah.owner_exists(),
+        selah.resolve_local_session(uuid, integer), selah.create_owner(text, text, text, text, text, jsonb) to authz_unsafe_login`);
       await admin.unsafe("grant usage on schema selah to authz_unsafe_login");
       const login = track(connect(urlFor(name, "authz_unsafe_login", password)));
       await expect(assertSafeRole(login.db)).resolves.toBeUndefined();
@@ -650,7 +695,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       expect(problems).toMatch(/owns 1 database object/);
       expect(problems).toMatch(/can become pg_read_all_data/);
       await admin.unsafe(
-        "drop table owned_by_login; revoke pg_read_all_data, selah_user, selah_anon from authz_unsafe_login",
+        `drop table owned_by_login; revoke pg_read_all_data, ${ROLES} from authz_unsafe_login`,
       );
     });
   });

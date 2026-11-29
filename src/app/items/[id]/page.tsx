@@ -1,10 +1,10 @@
 import { notFound, redirect } from "next/navigation";
 
-import { getDb } from "@/db/client";
 import { getOwner } from "@/lib/auth/owner";
+import { requestDb } from "@/lib/auth/viewer";
 import { getItem } from "@/lib/items/queries";
 import { findReachable } from "@/lib/items/public";
-import { itemLinkTarget } from "@/lib/public-url";
+import { itemKey, itemLinkTarget } from "@/lib/public-url";
 
 type Props = PageProps<"/items/[id]">;
 
@@ -18,7 +18,8 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export default async function ItemPage({ params }: Props) {
   const { id } = await params;
   if (!UUID.test(id)) notFound();
-  const db = getDb();
+  // The item's own address stands for its permalink, so it opens it as that does.
+  const db = await requestDb(itemKey(id));
   const owner = await getOwner();
   const mine = owner ? await getItem(db, { ownerId: owner.id, id }) : undefined;
   const item = mine ?? (await findReachable(db, id));

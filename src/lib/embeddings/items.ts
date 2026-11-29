@@ -1,9 +1,11 @@
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 
-import { getDb, type Db } from "@/db/client";
+import { ownerDb } from "@/db/app";
+import type { Db } from "@/db/client";
 import { item, itemEmbedding } from "@/db/schema";
 import { loadAiProvider } from "@/lib/ai/load";
 import type { AiProvider } from "@/lib/ai/types";
+import type { Owner } from "@/lib/owner";
 import { parseDocument } from "@/lib/items/cards";
 import { markdownExcerpt } from "@/lib/items/markdown";
 
@@ -56,7 +58,7 @@ async function storeVectors(db: Db, provider: AiProvider, model: string, rows: {
 export async function embedPendingItems(
   db: Db,
   provider: AiProvider,
-  { ids }: { ids?: readonly string[] } = {},
+  { ids, ownerId }: { ids?: readonly string[]; ownerId?: string } = {},
 ): Promise<number> {
   const model = provider.embeddingModel;
   if (!model) return 0;
@@ -71,7 +73,7 @@ export async function embedPendingItems(
     })
     .from(item)
     .leftJoin(itemEmbedding, and(eq(itemEmbedding.itemId, item.id), eq(itemEmbedding.model, model)))
-    .where(and(ne(item.kind, "highlight"), ids ? inArray(item.id, [...ids]) : undefined));
+    .where(and(ne(item.kind, "highlight"), ownerId ? eq(item.ownerId, ownerId) : undefined, ids ? inArray(item.id, [...ids]) : undefined));
 
   const pending = [];
   for (const row of rows) {
@@ -92,15 +94,15 @@ export async function embedPendingItems(
 const timers = ((globalThis as typeof globalThis & { selahEmbedTimers?: Map<string, NodeJS.Timeout> }).selahEmbedTimers ??=
   new Map<string, NodeJS.Timeout>());
 
-// Embeds this item shortly, once saves of it have stopped coming. Returns at
+// Embeds this item of theirs shortly, as them, once saves of it have stopped coming. Returns at
 // once, and cannot fail: there may be no key, no network, or no such item by then.
-export function scheduleItemEmbedding(id: string, delayMs = DEBOUNCE_MS): void {
+export function scheduleItemEmbedding(owner: Owner, id: string, delayMs = DEBOUNCE_MS): void {
   clearTimeout(timers.get(id));
   const timer = setTimeout(() => {
     timers.delete(id);
     void (async () => {
       const provider = await loadAiProvider();
-      if (provider.embeddingModel) await embedPendingItems(getDb(), provider, { ids: [id] });
+      if (provider.embeddingModel) await embedPendingItems(ownerDb(owner), provider, { ids: [id], ownerId: owner.id });
     })().catch(() => {});
   }, delayMs);
   timer.unref?.();

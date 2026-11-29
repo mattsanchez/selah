@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { Owner } from "@/lib/owner";
+
 import { itemEmbeddingText, scheduleItemEmbedding } from "./items";
 
 const load = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ai/load", () => ({ loadAiProvider: load }));
-vi.mock("@/db/client", () => ({ getDb: () => ({}) }));
+vi.mock("@/db/app", () => ({ ownerDb: () => ({}) }));
+
+const OWNER = { id: "owner", email: "o@example.org" } as Owner;
 
 describe("itemEmbeddingText", () => {
   const reflection = { kind: "reflection", title: null, markdown: null, note: null };
@@ -42,9 +46,9 @@ describe("scheduleItemEmbedding", () => {
   it("returns at once, and waits for the saves to stop", async () => {
     vi.useFakeTimers();
     load.mockResolvedValue({ embeddingModel: null });
-    scheduleItemEmbedding("item-1", 1000);
+    scheduleItemEmbedding(OWNER, "item-1", 1000);
     await vi.advanceTimersByTimeAsync(600);
-    scheduleItemEmbedding("item-1", 1000);
+    scheduleItemEmbedding(OWNER, "item-1", 1000);
     await vi.advanceTimersByTimeAsync(600);
     expect(load).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(600);
@@ -56,7 +60,7 @@ describe("scheduleItemEmbedding", () => {
     load.mockRejectedValue(new Error("no database"));
     const unhandled = vi.fn();
     process.on("unhandledRejection", unhandled);
-    expect(() => scheduleItemEmbedding("item-2", 10)).not.toThrow();
+    expect(() => scheduleItemEmbedding(OWNER, "item-2", 10)).not.toThrow();
     await vi.advanceTimersByTimeAsync(20);
     process.off("unhandledRejection", unhandled);
     expect(unhandled).not.toHaveBeenCalled();

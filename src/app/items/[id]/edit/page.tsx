@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { editorProps } from "@/app/write/editor-props";
 import { PostEditor } from "@/components/editor/post-editor";
-import { getDb } from "@/db/client";
+import { ownerDb } from "@/db/app";
 import { requireOwner } from "@/lib/auth/owner";
 import { editItemPath } from "@/lib/items-url";
 import { getItem } from "@/lib/items/queries";
@@ -21,7 +21,7 @@ export default async function EditItemPage({ params }: Props) {
   if (!UUID.test(id)) notFound();
   const owner = await requireOwner(editItemPath(id));
 
-  const db = getDb();
+  const db = ownerDb(owner);
   const item = await getItem(db, { ownerId: owner.id, id });
   if (!item || item.kind === "highlight") notFound();
 

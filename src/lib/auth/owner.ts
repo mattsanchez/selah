@@ -2,8 +2,10 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { auth } from "@/auth";
-import { getDb } from "@/db/client";
-import { findOwner, type Owner } from "@/lib/owner";
+import { loginDb } from "@/db/app";
+import { resolveLocalSession } from "@/db/viewer";
+import { hosted } from "@/lib/env";
+import type { Owner } from "@/lib/owner";
 
 export type { Owner };
 
@@ -14,14 +16,14 @@ export type { Owner };
 // request (once per request), so a session stops working as soon as its
 // account is gone or its password has been reset.
 export const getOwner = cache(async (): Promise<Owner | null> => {
+  // Local sessions are not accepted hosted: see hosted().
+  if (hosted()) return null;
   const session = await auth();
   const id = session?.user?.id;
   if (!id) return null;
-  const owner = await findOwner(getDb());
-  if (!owner || owner.id !== id) return null;
   const { sessionVersion } = session as { sessionVersion?: unknown };
-  if (sessionVersion !== owner.sessionVersion) return null;
-  return { id: owner.id, email: owner.email };
+  if (typeof sessionVersion !== "number") return null;
+  return (await resolveLocalSession(loginDb(), id, sessionVersion)) ?? null;
 });
 
 // Only a path on this site, so a crafted link cannot send someone elsewhere

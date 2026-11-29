@@ -1,4 +1,4 @@
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { getPassages, listTranslations } from "@/lib/bible/passage";
 import { ogImage } from "@/lib/og/image";
 import { passageScope } from "@/lib/public-feed";
@@ -12,7 +12,7 @@ export async function GET(
 ) {
   const scope = passageScope((await params).reference);
   if (scope?.kind !== "passage") return new Response("Not found", { status: 404 });
-  const db = getDb();
+  const db = publicDb();
   const [translation] = await listTranslations(db, await getDefaultTranslationId());
   // The start of the passage is all the image has room for.
   const opening = { start: scope.ranges[0].start, end: Math.min(scope.ranges[0].end, scope.ranges[0].start + 20) };

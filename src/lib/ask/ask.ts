@@ -87,6 +87,8 @@ export async function* answerStream(
   provider: AiProvider,
   request: AskRequest,
   { key, day }: { key: AskKey; day: string },
+  // Where answers are saved and questions counted, when not on `db`.
+  store: Db = db,
 ): AsyncGenerator<AskEvent> {
   const answer = emptyAnswer();
   let section: SectionId | undefined;
@@ -111,13 +113,13 @@ export async function* answerStream(
     yield* pass(parser.end());
 
     const whole = followsContract(answer);
-    if (whole) await saveAnswer(db, key, { answer, sources });
+    if (whole) await saveAnswer(store, key, { answer, sources });
     yield { type: "done", saved: whole };
   } catch (error) {
     yield { type: "failed", message: failureMessage(error) };
   } finally {
     // However it ended, the page having gone included.
-    if (!wrote) await releaseQuestion(db, day).catch(() => {});
+    if (!wrote) await releaseQuestion(store, day).catch(() => {});
   }
 }
 

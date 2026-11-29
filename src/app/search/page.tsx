@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { ReaderShell } from "@/components/reader/reader-shell";
 import { SearchFilters } from "@/components/search/search-filters";
 import { SearchResults } from "@/components/search/search-results";
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { listTranslations } from "@/lib/bible/passage";
 import { formatReference } from "@/lib/bible/reference";
@@ -61,7 +61,7 @@ export default async function SearchPage({ searchParams }: Props) {
     redirect(readerPath(intent.ranges, readerTranslations(params.t)));
   }
 
-  const db = getDb();
+  const db = publicDb();
   const defaultId = await getDefaultTranslationId();
   // Only text stored here can be searched; see "Licensed translations" in docs/spec.md.
   const translations = (await listTranslations(db, defaultId)).filter(

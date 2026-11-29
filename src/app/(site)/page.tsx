@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 
 import { Masthead } from "@/components/site/masthead";
 import { PublicFeed } from "@/components/site/public-feed";
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { getOwner } from "@/lib/auth/owner";
 import { writePath } from "@/lib/items-url";
 import { listPublicItems } from "@/lib/items/public";
@@ -34,7 +34,7 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 // src/lib/items/public.ts). The owner, signed in, also gets the way to write.
 export default async function HomePage({ searchParams }: Props) {
   const page = parsePage(first((await searchParams).page));
-  const db = getDb();
+  const db = publicDb();
   const [owner, results] = await Promise.all([
     getOwner().catch(() => null),
     listPublicItems(db, {}, { limit: PUBLIC_PAGE_SIZE, offset: (page - 1) * PUBLIC_PAGE_SIZE }),

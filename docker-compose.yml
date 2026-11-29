@@ -11,6 +11,8 @@ services:
       db:
         condition: service_healthy
     environment:
+      # For migrations and imports. boot.mjs serves the app with a login of its
+      # own, which can do much less; see docs/authorization.md.
       DATABASE_URL: postgres://selah:selah@db:5432/selah
       # Everything below is optional; set them in a .env file beside this one.
       SELAH_URL: ${SELAH_URL:-}

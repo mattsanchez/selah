@@ -4,9 +4,9 @@ import { rmSync } from "node:fs";
 import postgres from "postgres";
 
 import { createDb } from "../src/db/client";
-import { runMigrations } from "../src/db/migrate";
 import { bibleFixtureStep } from "../src/db/seed/bible";
 import { databaseUrl } from "../src/lib/env";
+import { appEnvironment, appUrl, prepareDatabase } from "./app-login";
 import { loadEnv } from "./load-env";
 
 // Journey 1 (install and set up) needs what the other journeys must not
@@ -47,7 +47,7 @@ async function reset(): Promise<void> {
 
   const { db, client } = createDb(url, { max: 1 });
   try {
-    await runMigrations(db);
+    await prepareDatabase(db, appUrl({ DATABASE_URL: url }));
     await bibleFixtureStep.run(db);
   } finally {
     await client.end();
@@ -86,8 +86,7 @@ if (command === "reset") {
     {
       stdio: "inherit",
       env: {
-        ...process.env,
-        DATABASE_URL: freshUrl().url,
+        ...appEnvironment({ ...process.env, DATABASE_URL: freshUrl().url, SELAH_APP_DATABASE_URL: "" }),
         SELAH_DATA_DIR: FRESH_DATA_DIR,
         SELAH_URL: `http://127.0.0.1:${port}`,
         // Magic links are tested here; the stub writes them to a file.

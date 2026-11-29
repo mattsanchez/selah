@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { commentarySource } from "@/db/schema";
 import { getOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
@@ -23,7 +23,7 @@ export async function SiteFooter() {
   let sources: { id: string; name: string; license: string; sourceUrl: string }[] = [];
   let owner = null;
   try {
-    const db = getDb();
+    const db = publicDb();
     [translations, sources, owner] = await Promise.all([
       listTranslations(db, await getDefaultTranslationId()),
       db

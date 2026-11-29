@@ -1,9 +1,10 @@
 "use server";
 
 import { signIn } from "@/auth";
-import { getDb } from "@/db/client";
+import { loginDb, publicDb } from "@/db/app";
 import { withAiKeys } from "@/lib/ai/keys";
 import { listTranslations } from "@/lib/bible/passage";
+import { hosted } from "@/lib/env";
 import { createOwner, ownerExists, ownerStore } from "@/lib/owner";
 import { clearSetupToken, verifySetupToken } from "@/lib/secrets";
 import { validateSetup, type Errors, type SetupField } from "@/lib/settings/validate";
@@ -43,7 +44,8 @@ export async function setupAction(_: SetupState, form: FormData): Promise<SetupS
     defaultTranslationId: input.defaultTranslationId,
   };
 
-  const db = getDb();
+  if (hosted()) return { formError: ALREADY_SET_UP };
+  const db = loginDb();
   if (await ownerExists(db)) return { formError: ALREADY_SET_UP };
   if (!token.trim() || !verifySetupToken(token)) {
     return {
@@ -56,7 +58,7 @@ export async function setupAction(_: SetupState, form: FormData): Promise<SetupS
     };
   }
 
-  const translations = await listTranslations(db);
+  const translations = await listTranslations(publicDb());
   const valid = validateSetup(
     input,
     translations.map((translation) => translation.id),

@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { suggestPassages } from "@/lib/ask/suggest";
 import { formatReference } from "@/lib/bible/reference";
 import { translationInfo } from "@/lib/editor/passage-data";
@@ -19,7 +19,7 @@ export async function GET(request: NextRequest) {
   if (passage instanceof Response) return passage;
 
   const { ranges, translation } = passage;
-  const related = await suggestPassages(getDb(), ranges, { translationId: translation.id, provider: access.provider });
+  const related = await suggestPassages(publicDb(), ranges, { translationId: translation.id, provider: access.provider });
   const data: RelatedData = {
     ...related,
     reference: formatReference(ranges),

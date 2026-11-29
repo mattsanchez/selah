@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/auth/owner", () => ({ requireOwner: mocks.requireOwner }));
-vi.mock("@/db/client", () => ({ getDb: () => ({}) }));
+vi.mock("@/db/app", () => ({ ownerDb: () => ({}) }));
 vi.mock("@/lib/items/queries", () => ({
   createItem: mocks.createItem,
   updateItem: mocks.updateItem,

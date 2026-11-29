@@ -4,10 +4,10 @@ import { AuthError } from "next-auth";
 import { redirect } from "next/navigation";
 
 import { signIn, signOut } from "@/auth";
-import { getDb } from "@/db/client";
+import { authDb } from "@/db/app";
 import { safeNextPath } from "@/lib/auth/owner";
 import { AttemptLimiter } from "@/lib/auth/rate-limit";
-import { magicLinkEnabled } from "@/lib/env";
+import { hosted, magicLinkEnabled } from "@/lib/env";
 import { findOwnerByEmail } from "@/lib/owner";
 import { normalizeEmail } from "@/lib/settings/validate";
 
@@ -20,6 +20,7 @@ const text = (form: FormData, name: string) => {
 
 export async function signInAction(_: SignInState, form: FormData): Promise<SignInState> {
   const email = text(form, "email");
+  if (hosted()) return { email, error: "Signing in is not available on this site yet." };
   try {
     await signIn("credentials", {
       email,
@@ -54,7 +55,7 @@ export async function magicLinkAction(form: FormData): Promise<void> {
   } catch {
     // Not a string that can be normalized; treated like any unknown address.
   }
-  if (email && !linkRequests.blocked(email) && (await findOwnerByEmail(getDb(), email))) {
+  if (email && !linkRequests.blocked(email) && (await findOwnerByEmail(authDb(), email))) {
     linkRequests.record(email);
     await signIn("email", {
       email,

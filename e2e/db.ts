@@ -182,3 +182,13 @@ export function deleteOwnerItems(ids: readonly string[]): Promise<void> {
         and owner_id in (select id from "user" where email = ${TEST_OWNER.email})`;
   });
 }
+
+// The logins of the app's connections to this database.
+export function appLogins(): Promise<string[]> {
+  return withDb(async (sql) => {
+    const rows = await sql<{ login: string }[]>`
+      select distinct usename as login from pg_stat_activity
+      where datname = current_database() and application_name = 'selah-app'`;
+    return rows.map((row) => row.login);
+  });
+}

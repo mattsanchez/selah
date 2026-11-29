@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { publicDb } from "@/db/app";
 import { loadAiProvider } from "@/lib/ai/load";
 import { listTranslations } from "@/lib/bible/passage";
 import { formatReference } from "@/lib/bible/reference";
@@ -25,7 +25,7 @@ export async function GET(request: NextRequest) {
   if (owner instanceof Response) return owner;
 
   const params = request.nextUrl.searchParams;
-  const db = getDb();
+  const db = publicDb();
   const defaultId = await getDefaultTranslationId();
   const translations = await listTranslations(db, defaultId);
   const translation = translations.find((each) => each.id === params.get("t")) ?? translations[0];

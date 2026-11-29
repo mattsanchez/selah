@@ -1,17 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
 
-import { getDb } from "@/db/client";
+import { loginDb } from "@/db/app";
+import { hosted } from "@/lib/env";
 import { ownerExists } from "@/lib/owner";
 
 // Until the owner account exists, every page leads to the setup screen.
 // This is the only thing the proxy does: who may see what once the site is
 // set up is decided by requireOwner (src/lib/auth/owner.ts), route by route.
 export async function proxy(request: NextRequest) {
+  // A hosted install's owner is made by an operator; there is nothing to set up.
+  if (hosted()) return NextResponse.next();
   const { pathname } = request.nextUrl;
   if (pathname === "/setup" || pathname === "/api/health") return NextResponse.next();
 
   try {
-    if (await ownerExists(getDb())) return NextResponse.next();
+    if (await ownerExists(loginDb())) return NextResponse.next();
   } catch {
     // The database is unreachable or not migrated; let the route report it.
     return NextResponse.next();

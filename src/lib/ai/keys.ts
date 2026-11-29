@@ -1,6 +1,6 @@
 import { seal, unseal } from "@/lib/crypto/seal";
 import { settingsKey } from "@/lib/secrets";
-import { getSite } from "@/lib/site";
+import { getSiteSettings } from "@/lib/site";
 import type { SiteSettings } from "@/lib/site-settings";
 
 // The owner's API keys for the AI providers. Each comes from an environment
@@ -56,11 +56,11 @@ export function aiKeysFrom(settings: SiteSettings | undefined): Partial<Record<A
 }
 
 export async function getAiKeys(): Promise<Partial<Record<AiKeyName, string>>> {
-  return aiKeysFrom((await getSite())?.settings);
+  return aiKeysFrom(await getSiteSettings());
 }
 
 export async function getAiKeySources(): Promise<Record<AiKeyName, AiKeySource>> {
-  const settings = (await getSite())?.settings;
+  const settings = await getSiteSettings();
   const key = settingsKey();
   return Object.fromEntries(
     AI_KEY_NAMES.map((name) => [name, resolveAiKey(name, settings, key).source]),

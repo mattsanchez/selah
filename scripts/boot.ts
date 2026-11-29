@@ -3,7 +3,6 @@ import { createInterface } from "node:readline/promises";
 
 import { eq } from "drizzle-orm";
 
-import { runMigrations } from "../src/db/migrate";
 import { site } from "../src/db/schema";
 import { loadAiProvider } from "../src/lib/ai/load";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "../src/lib/auth/password";
@@ -13,6 +12,7 @@ import { runFirstBoot } from "../src/lib/first-boot/runner";
 import { bootStepStore } from "../src/lib/first-boot/store";
 import { ownerExists, setOwnerPassword } from "../src/lib/owner";
 import { authSecret, getSetupToken } from "../src/lib/secrets";
+import { appEnvironment, createRoles, prepareDatabase } from "./app-login";
 import { connect } from "./db-connect";
 import { firstBootSteps } from "./first-boot-steps";
 
@@ -20,6 +20,7 @@ import { firstBootSteps } from "./first-boot-steps";
 //
 //   node boot.mjs                  migrate, start the app, run the first-boot steps
 //   node boot.mjs reset-password   set a new password for the owner
+//   node boot.mjs create-roles     make the database roles, before a restore
 //
 // The app is started as soon as the database is migrated, so the site is
 // reachable, and shows progress, while the first-boot steps run or after one
@@ -50,14 +51,16 @@ async function serve(): Promise<void> {
   authSecret();
 
   const { db, client } = await connect(120_000, { max: 3 });
-  await runMigrations(db);
+  await prepareDatabase(db);
   log("boot: database is up to date");
   if (!(await ownerExists(db))) log(setupNotice());
 
+  // The app gets its own login, not this process's: it cannot migrate, import
+  // or bypass row-level security, and refuses to start if it could.
   const server = spawn(process.execPath, ["server.js"], {
     stdio: "inherit",
     // The notice above already showed the token; the app need not repeat it.
-    env: { ...process.env, SELAH_SETUP_TOKEN_SHOWN: "1" },
+    env: { ...appEnvironment(), SELAH_SETUP_TOKEN_SHOWN: "1" },
   });
   let stopping = false;
   for (const signal of ["SIGTERM", "SIGINT"] as const) {
@@ -118,11 +121,22 @@ async function resetPassword(): Promise<void> {
   }
 }
 
+async function makeRoles(): Promise<void> {
+  const { db, client } = await connect(30_000);
+  try {
+    await createRoles(db);
+    log("The database roles are there. Restore the dump now.");
+  } finally {
+    await client.end();
+  }
+}
+
 const command = process.argv[2];
 try {
   if (command === undefined) await serve();
   else if (command === "reset-password") await resetPassword();
-  else throw new Error(`Unknown command "${command}". Expected nothing or "reset-password".`);
+  else if (command === "create-roles") await makeRoles();
+  else throw new Error(`Unknown command "${command}". Expected nothing, "reset-password" or "create-roles".`);
 } catch (error) {
   console.error(error instanceof Error ? `boot: ${error.message}` : error);
   if (error instanceof Error && error.cause) console.error(error.cause);
