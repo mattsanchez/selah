@@ -181,6 +181,10 @@ Back up first.
 Starting the new version applies any new migrations before the site comes up, and first boot runs again for whatever the new version loads that the old one did not (a new source, or a translation whose pinned file changed); everything else is skipped.
 Your account, settings and writing are not touched.
 
+The upgrade that adds [database authorization](docs/authorization.md) (migration 0011) also creates three database roles, `selah_app`, `selah_user` and `selah_anon`, and turns on row-level security for every table.
+On Docker Compose it changes nothing you can see: the app still connects as the database's superuser, which row-level security does not apply to.
+The new rules are not enforced until a later release switches the app to `selah_app`.
+
 ## Local development
 
 You need Node 22 or newer, pnpm and Docker.
@@ -199,7 +203,8 @@ To skip setup, seed the test owner as well: `SELAH_SEED_TEST_OWNER=1 pnpm db:see
 | :--- | :--- |
 | `pnpm lint` | ESLint |
 | `pnpm typecheck` | Generate Next.js route types, then `tsc --noEmit` |
-| `pnpm test` | Vitest unit tests; they need no database or network |
+| `pnpm test` | Vitest unit tests; they need no database or network (the database authorization tests are skipped without one) |
+| `pnpm test:authz` | The [database authorization](docs/authorization.md#tests) tests, on the disposable Postgres that `SELAH_AUTHZ_TEST_ADMIN_URL` names |
 | `pnpm db:generate` | Generate a migration from changes to `src/db/schema.ts` |
 | `pnpm db:migrate` | Apply pending migrations |
 | `pnpm db:seed:fixture` | Apply pending migrations, then load the fixture the end-to-end tests run against; safe to re-run |

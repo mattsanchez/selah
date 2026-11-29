@@ -155,7 +155,7 @@ function config(): NextAuthConfig {
           if (passwordFailures.blocked(email)) throw new TooManyAttempts();
 
           const owner = await findOwnerByEmail(getDb(), email);
-          if (!(await verifyPassword(owner?.passwordHash, password)) || !owner) {
+          if (!(await verifyPassword(owner?.passwordHash ?? undefined, password)) || !owner) {
             passwordFailures.record(email);
             return null;
           }

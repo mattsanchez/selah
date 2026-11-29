@@ -28,6 +28,42 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
 
+  # The row-level security of drizzle/0011_authorization.sql, on a real
+  # Postgres with real non-bypassing roles: src/db/authorization.test.ts.
+  # Each version gets a cluster of its own, since the test makes roles.
+  authz:
+    name: Database authorization (Postgres ${{ matrix.postgres }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: [16, 17]
+    services:
+      postgres:
+        image: pgvector/pgvector:pg${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: admin
+          POSTGRES_PASSWORD: admin
+          POSTGRES_DB: admin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U admin -d admin"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      SELAH_AUTHZ_TEST_ADMIN_URL: postgres://admin:admin@127.0.0.1:5432/admin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:authz
+
   image:
     name: Docker image builds
     runs-on: ubuntu-latest

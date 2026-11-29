@@ -10,7 +10,9 @@ import type { SiteSettings } from "./site-settings";
 // screen (or the test fixture), together with the site's settings.
 
 export type Owner = { id: string; email: string };
-export type OwnerRecord = Owner & { passwordHash: string; sessionVersion: number };
+// `passwordHash` is null only for a user with no password (one who signs in
+// through a verified identity), which the owner of an install never is today.
+export type OwnerRecord = Owner & { passwordHash: string | null; sessionVersion: number };
 
 export type NewOwner = {
   email: string;

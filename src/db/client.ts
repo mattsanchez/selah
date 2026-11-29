@@ -1,4 +1,5 @@
-import { drizzle } from "drizzle-orm/postgres-js";
+import { drizzle, type PostgresJsQueryResultHKT } from "drizzle-orm/postgres-js";
+import type { PgDatabase } from "drizzle-orm/pg-core";
 import postgres from "postgres";
 
 import { databaseUrl } from "@/lib/env";
@@ -13,7 +14,9 @@ export function createDb(
   return { db: drizzle(client, { schema }), client };
 }
 
-export type Db = ReturnType<typeof createDb>["db"];
+// What every query function takes: the pool itself, or a transaction on it,
+// such as the one asViewer (./viewer.ts) opens for a viewer.
+export type Db = PgDatabase<PostgresJsQueryResultHKT, typeof schema>;
 
 // Cached on globalThis so dev-server reloads reuse one connection pool.
 const globalForDb = globalThis as typeof globalThis & {

@@ -1,0 +1,355 @@
+import { and, eq, sql } from "drizzle-orm";
+
+import * as q from "@/lib/items/queries";
+import * as pub from "@/lib/items/public";
+import type { VerifiedIdentity } from "@/lib/identity/verify";
+import { itemKey } from "@/lib/public-url";
+
+import { item, itemShare } from "../schema";
+import { ANONYMOUS, asViewer, resolveIdentity, type ResolvedUserId, type Viewer } from "../viewer";
+import type { Connection } from "./scratch";
+
+// The allow/deny matrix of docs/authorization.md, run through the real query
+// functions as `selah_app` on a freshly migrated, empty database. Returns
+// what failed, so that a test can expect none on the real policies and some
+// on each deliberately weakened copy of them.
+
+export const SUBJECTS = {
+  a: "aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa",
+  b: "bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb",
+  c: "cccccccc-3333-4333-8333-cccccccccccc",
+  unbound: "dddddddd-4444-4444-8444-dddddddddddd",
+} as const;
+
+export const USERS = {
+  a: "a0000000-0000-4000-8000-000000000001",
+  b: "b0000000-0000-4000-8000-000000000002",
+  c: "c0000000-0000-4000-8000-000000000003",
+  d: "d0000000-0000-4000-8000-000000000004",
+} as const;
+
+// Only tests make these by hand; the app gets them from verifyToken.
+export const identity = (subject: string, provider = "supabase") =>
+  ({ provider, subject }) as VerifiedIdentity;
+
+// The users, reference rows and server-only rows, written by the migrating role.
+export async function seedUsers(admin: Connection["sql"]) {
+  await admin`insert into "user" (id, email, password_hash, role) values
+    (${USERS.a}, 'a@example.test', 'not-a-hash', 'owner'),
+    (${USERS.b}, 'b@example.test', null, 'member'),
+    (${USERS.c}, 'c@example.test', null, 'member'),
+    (${USERS.d}, 'unbound@example.test', null, 'member')`;
+  await admin`insert into translation (id, name, abbrev, license, attribution, source_url)
+    values ('bsb', 'Berean Standard Bible', 'BSB', 'Public domain', 'BSB', 'https://example.test')`;
+  await admin`insert into verse (translation_id, verse_id, text) values ('bsb', 43003016, 'For God so loved the world')`;
+  await admin`insert into site (id, title, handle, default_translation_id, settings)
+    values (1, 'T', 'a', 'bsb', '{"ai":{"anthropicApiKey":"sealed"}}')`;
+  await admin`insert into user_identity (provider, subject, user_id) values
+    ('supabase', ${SUBJECTS.a}, ${USERS.a}),
+    ('supabase', ${SUBJECTS.b}, ${USERS.b}),
+    ('supabase', ${SUBJECTS.c}, ${USERS.c})`;
+  await admin`insert into ask_answer (key, passage, translation_id, question, model, answer)
+    values ('k', 'John 3:16', 'bsb', 'a question someone asked', 'm', '{}')`;
+  await admin`insert into ask_usage (day, questions) values ('2026-11-29', 1)`;
+  await admin`insert into verification_token (identifier, token, expires) values ('a@example.test', 'hash', now())`;
+  await admin`insert into boot_step (id, position, title, version) values ('bible', 1, 'Bible', 'v1')`;
+  await admin`insert into embedding_job (id, status, model) values (1, 'done', 'm')`;
+}
+
+const SERVER_ONLY = [
+  "user_identity",
+  "verification_token",
+  "ask_answer",
+  "ask_usage",
+  "embedding_job",
+  "boot_step",
+];
+
+const DENIED_CODES = new Set([
+  "42501", // insufficient privilege, and a row that breaks a policy
+  "23503", // a share whose owner_id is not the item's
+]);
+
+function codeOf(error: unknown): string | undefined {
+  const e = error as { code?: string; cause?: { code?: string } };
+  return e.cause?.code ?? e.code;
+}
+
+export async function runMatrix(admin: Connection, app: Connection): Promise<string[]> {
+  const failures: string[] = [];
+  const ok = (name: string, condition: boolean, detail: unknown = "") => {
+    if (!condition) failures.push(`${name}${detail === "" ? "" : `: ${JSON.stringify(detail)}`}`);
+  };
+  const denied = async (name: string, work: Promise<unknown>, codes = DENIED_CODES) => {
+    try {
+      const result = await work;
+      failures.push(`${name}: not denied (${JSON.stringify(result)?.slice(0, 120)})`);
+    } catch (error) {
+      const code = codeOf(error);
+      if (!code || !codes.has(code)) failures.push(`${name}: failed with ${code ?? String(error)}`);
+    }
+  };
+  const sorted = (ids: readonly string[]) => [...ids].sort();
+  const same = (a: readonly string[], b: readonly string[]) =>
+    JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+
+  await seedUsers(admin.sql);
+  const resolve = async (subject: string) => {
+    const id = await resolveIdentity(app.db, identity(subject));
+    if (!id) throw new Error(`matrix: ${subject} did not resolve`);
+    return id;
+  };
+  const A = await resolve(SUBJECTS.a);
+  const B = await resolve(SUBJECTS.b);
+  const C = await resolve(SUBJECTS.c);
+  ok("A resolves to the seeded user", A === USERS.a);
+  const user = (userId: ResolvedUserId, linkKey?: string): Viewer => ({ kind: "user", userId, linkKey });
+  const as = <T>(viewer: Viewer, work: (tx: Connection["db"]) => Promise<T>) =>
+    asViewer(app.db, viewer, work);
+  const rows = async (viewer: Viewer, query: string) =>
+    as(viewer, async (tx) => (await tx.execute<{ id: string }>(sql.raw(query))).map((row) => row.id));
+
+  // Made by the real createItem, as their owners.
+  const make = (owner: ResolvedUserId, visibility: q.ItemVisibility, title: string) =>
+    as(user(owner), (tx) =>
+      q.createItem(tx, {
+        ownerId: owner,
+        kind: "reflection",
+        title,
+        markdown: `text of ${title}`,
+        passages: [{ start: 43003016, end: 43003016 }],
+        translationId: "bsb",
+        visibility,
+        tags: [{ slug: title, name: title }],
+      }),
+    );
+  const priv = await make(A, "private", "priv");
+  const shared = await make(A, "private", "shared");
+  const unl = await make(A, "unlisted", "unl");
+  const pubi = await make(A, "public", "pub");
+  const bpriv = await make(B, "private", "bpriv");
+  const aItems = [priv, shared, unl, pubi];
+  await admin.sql`insert into item_embedding (item_id, model, text_hash, embedding)
+    select id, 'm', 'h', array_fill(0.1::real, array[1024])::vector from item`;
+  await as(user(A), (tx) => tx.insert(itemShare).values({ itemId: shared, ownerId: A, recipientId: B }));
+
+  // Reads, viewer by viewer.
+  const viewers: [string, Viewer, string[], string[]][] = [
+    // name, viewer, the items it sees, the items whose vectors it sees
+    ["owner", user(A), aItems, aItems],
+    ["recipient", user(B), [shared, pubi, bpriv], [bpriv]],
+    ["unrelated", user(C), [pubi], []],
+    ["unrelated with the unlisted link", user(C, itemKey(unl)), [pubi, unl], []],
+    ["anonymous", ANONYMOUS, [pubi], []],
+    ["anonymous with the unlisted link", { kind: "anonymous", linkKey: itemKey(unl) }, [pubi, unl], []],
+    ["anonymous with a private item's key", { kind: "anonymous", linkKey: itemKey(priv) }, [pubi], []],
+  ];
+  for (const [name, viewer, sees, vectors] of viewers) {
+    const signedIn = viewer.kind === "user";
+    const items = await rows(viewer, "select id from item");
+    ok(`${name}: items`, same(items, sees), items);
+    for (const child of ["item_passage", "item_tag"]) {
+      const of = await rows(viewer, `select item_id as id from ${child}`);
+      ok(`${name}: ${child}`, same(of, sees), of);
+    }
+    const tags = await rows(viewer, "select id from tag");
+    ok(`${name}: tags`, tags.length === sees.length, tags.length);
+    if (signedIn) {
+      const own = await rows(viewer, "select item_id as id from item_embedding");
+      ok(`${name}: vectors`, same(own, vectors), own);
+      const shares = await rows(viewer, "select item_id as id from item_share");
+      ok(`${name}: shares`, same(shares, viewer.userId === C ? [] : [shared]), shares);
+      const self = await rows(viewer, 'select id from "user"');
+      ok(`${name}: user rows`, same(self, [viewer.userId]), self);
+      await denied(`${name}: password hashes`, rows(viewer, 'select password_hash as id from "user"'));
+    } else {
+      await denied(`${name}: vectors`, rows(viewer, "select item_id as id from item_embedding"));
+      await denied(`${name}: shares`, rows(viewer, "select item_id as id from item_share"));
+      await denied(`${name}: users`, rows(viewer, 'select id from "user"'));
+    }
+    for (const table of SERVER_ONLY) {
+      await denied(`${name}: ${table}`, rows(viewer, `select 1 as id from ${table}`));
+    }
+    await denied(`${name}: site.settings`, rows(viewer, "select settings::text as id from site"));
+    ok(`${name}: site title`, (await rows(viewer, "select title as id from site")).length === 1);
+    ok(`${name}: verses`, (await rows(viewer, "select text as id from verse")).length === 1);
+    await denied(`${name}: write reference text`, rows(viewer, "delete from translation returning id"));
+    await denied(`${name}: write verses`, rows(viewer, "update verse set text = 'x' returning text as id"));
+  }
+
+  // The login role on its own, outside any viewer.
+  await denied("login role: items", app.db.execute(sql`select 1 from item`));
+  await denied("login role: identities", app.db.execute(sql`select 1 from user_identity`));
+  await denied("login role: site", app.db.execute(sql`select title from site`));
+
+  // Writes on A's items by the recipient and by an unrelated user.
+  for (const [name, who] of [
+    ["recipient", B],
+    ["unrelated", C],
+  ] as const) {
+    const viewer = user(who);
+    ok(`${name}: updateItem`, !(await as(viewer, (tx) => q.updateItem(tx, { ownerId: A, id: shared }, { title: "x" }))));
+    ok(
+      `${name}: setVisibility`,
+      !(await as(viewer, (tx) => q.setVisibility(tx, { ownerId: A, id: shared }, "public"))),
+    );
+    ok(`${name}: deleteItem`, !(await as(viewer, (tx) => q.deleteItem(tx, { ownerId: A, id: shared }))));
+    const save = await as(viewer, (tx) =>
+      q.saveItemContent(tx, { ownerId: A, id: shared }, { title: "x", markdown: "x", tags: [] }),
+    );
+    ok(`${name}: saveItemContent`, !save.ok, save);
+    const updated = await as(viewer, (tx) => tx.execute(sql`update item set title = 'x' where owner_id = ${A}`));
+    ok(`${name}: raw update`, updated.count === 0, updated.count);
+    const deleted = await as(viewer, (tx) => tx.execute(sql`delete from item where owner_id = ${A}`));
+    ok(`${name}: raw delete`, deleted.count === 0, deleted.count);
+    await denied(
+      `${name}: insert as A`,
+      as(viewer, (tx) => tx.execute(sql`insert into item (owner_id, kind, markdown) values (${A}, 'note', 'x')`)),
+    );
+    await denied(
+      `${name}: inject a passage`,
+      as(viewer, (tx) =>
+        tx.execute(sql`insert into item_passage (item_id, verse_start, verse_end) values (${shared}, 1, 2)`),
+      ),
+    );
+    await denied(
+      `${name}: make a tag for A`,
+      as(viewer, (tx) => tx.execute(sql`insert into tag (owner_id, slug, name) values (${A}, 'z', 'z')`)),
+    );
+    const passages = await as(viewer, (tx) => tx.execute(sql`delete from item_passage where item_id = ${shared}`));
+    ok(`${name}: delete passages`, passages.count === 0, passages.count);
+    const tagsOff = await as(viewer, (tx) => tx.execute(sql`delete from item_tag where item_id = ${shared}`));
+    ok(`${name}: delete tags`, tagsOff.count === 0, tagsOff.count);
+    await denied(
+      `${name}: re-share`,
+      as(viewer, (tx) => tx.insert(itemShare).values({ itemId: shared, ownerId: A, recipientId: USERS.d })),
+    );
+    await denied(
+      `${name}: share A's item as its owner`,
+      as(viewer, (tx) => tx.insert(itemShare).values({ itemId: priv, ownerId: who, recipientId: USERS.d })),
+    );
+    const revoked = await as(viewer, (tx) => tx.execute(sql`delete from item_share where item_id = ${shared}`));
+    ok(`${name}: revoke A's share`, revoked.count === 0, revoked.count);
+    await denied(
+      `${name}: move a share`,
+      as(viewer, (tx) => tx.execute(sql`update item_share set recipient_id = ${who} where item_id = ${shared}`)),
+    );
+    await denied(
+      `${name}: bind an identity`,
+      as(viewer, (tx) =>
+        tx.execute(sql`insert into user_identity (provider, subject, user_id) values ('supabase', 'x', ${A})`),
+      ),
+    );
+    await denied(`${name}: change a role`, as(viewer, (tx) => tx.execute(sql`update "user" set role = 'owner'`)));
+    await denied(
+      `${name}: disable someone`,
+      as(viewer, (tx) => tx.execute(sql`update "user" set disabled_at = now() where id = ${A}`)),
+    );
+    const vector = await as(viewer, (tx) =>
+      tx.execute(sql`update item_embedding set text_hash = 'x' where item_id = ${shared}`),
+    );
+    ok(`${name}: write A's vector`, vector.count === 0, vector.count);
+    await denied(
+      `${name}: call resolve_identity`,
+      as(viewer, (tx) => tx.execute(sql`select selah.resolve_identity('supabase', ${SUBJECTS.a})`)),
+    );
+  }
+  const [{ id: aTag }] = await admin.sql<{ id: string }[]>`select id from tag where slug = 'pub'`;
+  await denied(
+    "B attaches A's tag to B's item",
+    as(user(B), (tx) => tx.execute(sql`insert into item_tag (item_id, tag_id) values (${bpriv}, ${aTag})`)),
+  );
+  ok(
+    "B adds a passage to B's own item",
+    (
+      await as(user(B), (tx) =>
+        tx.execute(sql`insert into item_passage (item_id, verse_start, verse_end) values (${bpriv}, 1001001, 1001001)`),
+      )
+    ).count === 1,
+  );
+
+  // Ownership never moves, even for the owner.
+  // The public item too: after the move it would still be visible to A, so
+  // only the column grant (not the SELECT policy on the new row) stops it.
+  for (const id of [priv, pubi]) {
+    await denied(
+      `owner reassigns owner_id (${id === priv ? "private" : "public"})`,
+      as(user(A), (tx) => tx.update(item).set({ ownerId: B }).where(eq(item.id, id))),
+    );
+  }
+  await denied(
+    "owner changes an item's id",
+    as(user(A), (tx) => tx.execute(sql`update item set id = gen_random_uuid() where id = ${priv}`)),
+  );
+  await denied("owner moves a tag", as(user(A), (tx) => tx.execute(sql`update tag set owner_id = ${B}`)));
+  await denied(
+    "owner shares with themself",
+    as(user(A), (tx) => tx.insert(itemShare).values({ itemId: priv, ownerId: A, recipientId: A })),
+    new Set(["23514"]),
+  );
+  await denied(
+    "owner shares B's item",
+    as(user(A), (tx) => tx.insert(itemShare).values({ itemId: bpriv, ownerId: A, recipientId: C })),
+  );
+
+  // The real query functions, as the owner and as the others.
+  const saved = await as(user(A), (tx) =>
+    q.saveItemContent(
+      tx,
+      { ownerId: A, id: shared },
+      {
+        title: "shared",
+        markdown: "new text",
+        tags: [
+          { slug: "shared", name: "shared" },
+          { slug: "second", name: "second" },
+        ],
+        passages: [{ start: 43003016, end: 43003016, translationId: "bsb" }],
+      },
+    ),
+  );
+  ok("owner saveItemContent", saved.ok, saved);
+  ok("owner updateItem", await as(user(A), (tx) => q.updateItem(tx, { ownerId: A, id: priv }, { title: "p2" })));
+  const listed = await as(user(A), (tx) => q.listItems(tx, { ownerId: A }, { limit: 50 }));
+  ok("owner listItems", listed.total === 4, listed.total);
+  const tags = await as(user(A), (tx) => q.listTags(tx, A));
+  ok("owner listTags", tags.length === 5, tags.length);
+  const asked = await as(user(C), (tx) => q.listItems(tx, { ownerId: A }, { limit: 50 }));
+  ok("unrelated listItems of A", same(asked.items.map((i) => i.id), [pubi]), asked.total);
+  const byKey = await as({ kind: "anonymous", linkKey: itemKey(unl) }, (tx) => pub.findByKey(tx, itemKey(unl)));
+  ok("findByKey with the link", byKey.length === 1);
+  const noKey = await as(ANONYMOUS, (tx) => pub.findByKey(tx, itemKey(unl)));
+  ok("findByKey without the link", noKey.length === 0);
+  const loaded = await as(user(C), (tx) => q.loadItems(tx, [...aItems, bpriv]));
+  ok("loadItems of any ids, unrelated", same(loaded.map((i) => i.id), [pubi]));
+  const [forB] = await as(user(B), (tx) => q.loadItems(tx, [shared]));
+  ok("recipient reads the shared text", forB?.markdown === "new text", forB?.markdown);
+  ok("recipient reads its tags", forB?.tags.length === 2, forB?.tags);
+  const reach = await as(user(B), (tx) => pub.findReachable(tx, shared, { ownerId: B }));
+  ok("findReachable does not yet know shares (route gap, PR 5)", reach === undefined);
+
+  // Revocation takes effect on the next query.
+  const revoke = await as(user(A), (tx) =>
+    tx.delete(itemShare).where(and(eq(itemShare.itemId, shared), eq(itemShare.recipientId, B))).returning(),
+  );
+  ok("owner revokes", revoke.length === 1);
+  ok("revoked: item gone", !(await rows(user(B), "select id from item")).includes(shared));
+  ok("revoked: loadItems", (await as(user(B), (tx) => q.loadItems(tx, [shared]))).length === 0);
+  const tagsAfter = await rows(user(B), "select id from tag");
+  ok("revoked: its tags gone", tagsAfter.length === 2, tagsAfter.length);
+  ok("revoked: passages gone", !(await rows(user(B), "select item_id as id from item_passage")).includes(shared));
+
+  // Identities: an explicit binding or nothing.
+  ok("unknown subject", (await resolveIdentity(app.db, identity(SUBJECTS.unbound))) === undefined);
+  ok("another provider", (await resolveIdentity(app.db, identity(SUBJECTS.a, "google"))) === undefined);
+  await admin.sql`update "user" set disabled_at = now() where id = ${USERS.b}`;
+  ok("disabled user", (await resolveIdentity(app.db, identity(SUBJECTS.b))) === undefined);
+  await admin.sql`update "user" set disabled_at = null where id = ${USERS.b}`;
+
+  // Deleting cascades through the policies, as the owner.
+  ok("owner deleteItem", await as(user(A), (tx) => q.deleteItem(tx, { ownerId: A, id: shared })));
+  const left = await admin.sql`select 1 from item_passage where item_id = ${shared}
+    union all select 1 from item_share where item_id = ${shared}`;
+  ok("delete cascades", left.length === 0, left.length);
+  return failures;
+}
