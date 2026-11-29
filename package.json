@@ -16,9 +16,10 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:authz": "export SELAH_AUTHZ_REQUIRED=1 && vitest run --no-file-parallelism src/db/authorization.test.ts src/db/enforcement.test.ts",
+    "test:authz": "export SELAH_AUTHZ_REQUIRED=1 && vitest run --no-file-parallelism src/db/authorization.test.ts src/db/enforcement.test.ts src/db/enrollment.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/db-migrate.ts",
+    "accounts": "tsx scripts/accounts.ts",
     "db:seed:fixture": "tsx scripts/db-seed-fixture.ts",
     "import:bible": "tsx scripts/import-bible.ts",
     "fixture:bible": "tsx scripts/build-bible-fixture.ts",
@@ -32,6 +33,8 @@
     "build:boot": "esbuild scripts/boot.ts --bundle --platform=node --format=esm --target=node22 --external:@node-rs/argon2 --banner:js=\"import{createRequire as __cr}from'node:module';const require=__cr(import.meta.url);\" --outfile=dist/boot.mjs",
     "first-boot": "tsx scripts/first-boot.ts",
     "e2e:serve:fresh-install": "tsx scripts/e2e-fresh-install.ts serve",
+    "e2e:hosted": "playwright test --config playwright.hosted.config.ts",
+    "e2e:serve:hosted": "next build && tsx scripts/e2e-hosted.ts",
     "e2e:serve:accounts": "tsx scripts/e2e-accounts.ts serve"
   },
   "dependencies": {

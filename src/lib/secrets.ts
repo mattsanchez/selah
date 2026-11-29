@@ -75,6 +75,11 @@ export function settingsKey(env: Env = process.env): Buffer {
   return derive("settings", env);
 }
 
+// Seals the cookies of a hosted install's sessions, and of sign-ins under way.
+export function cookieKey(purpose: "session" | "sign-in", env: Env = process.env): Buffer {
+  return derive(`cookie:${purpose}`, env);
+}
+
 const setupTokenFile = (env: Env) => path.join(dataDir(env), "setup-token");
 
 // The token the setup screen asks for while no owner exists: whoever reaches

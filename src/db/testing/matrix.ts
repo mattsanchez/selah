@@ -29,8 +29,11 @@ export const USERS = {
 } as const;
 
 // Only tests make these by hand; the app gets them from verifyToken.
-export const identity = (subject: string, provider = "supabase") =>
-  ({ provider, subject }) as VerifiedIdentity;
+export const identity = (
+  subject: string,
+  issuer = "supabase",
+  sessionId = "5e551011-0000-4000-8000-000000000000",
+) => ({ issuer, subject, sessionId }) as VerifiedIdentity;
 
 // The users, reference rows and server-only rows, written by the migrating role.
 export async function seedUsers(admin: Connection["sql"]) {
@@ -58,6 +61,8 @@ export async function seedUsers(admin: Connection["sql"]) {
 
 const SERVER_ONLY = [
   "user_identity",
+  "invite",
+  "ended_session",
   "verification_token",
   "ask_answer",
   "ask_usage",

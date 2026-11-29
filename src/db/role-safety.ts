@@ -30,6 +30,9 @@ const APP_FUNCTIONS = [
   "selah.owner_exists()",
   "selah.resolve_local_session(uuid, integer)",
   "selah.create_owner(text, text, text, text, text, jsonb)",
+  "selah.resolve_session(text, text, uuid)",
+  "selah.end_session(text, uuid)",
+  "selah.accept_invite(text, text, text, uuid, text, text)",
 ];
 
 // What is wrong with the role `db` is connected as, if anything.

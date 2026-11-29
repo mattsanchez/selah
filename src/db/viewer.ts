@@ -24,8 +24,8 @@ import * as schema from "./schema";
 
 declare const resolved: unique symbol;
 
-// A user id that came from resolveIdentity: a verified identity's binding to
-// a user who is not disabled. The brand keeps an id from a URL, a form or a
+// A user id that came from resolving a session: a verified identity's binding
+// to (or a local session of) a user who is not disabled. The brand keeps an id from a URL, a form or a
 // token claim from passing for one.
 export type ResolvedUserId = string & { readonly [resolved]: true };
 
@@ -43,17 +43,47 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const LINK_KEY = /^[0-9a-f]{12}$/;
 
 // The user a verified identity is bound to, or undefined when it is bound to
-// no one or its user is disabled. Runs on every request, so disabling a user
-// takes effect at once. `db` must be a connection as the login role.
+// no one or its user is disabled. `db` must be a connection as the login role.
+// A request's session goes through resolveSession instead.
 export async function resolveIdentity(
   db: Db,
-  identity: VerifiedIdentity,
+  identity: Pick<VerifiedIdentity, "issuer" | "subject">,
 ): Promise<ResolvedUserId | undefined> {
   const rows = await db.execute<{ id: string | null }>(
-    sql`select selah.resolve_identity(${identity.provider}, ${identity.subject}) as id`,
+    sql`select selah.resolve_identity(${identity.issuer}, ${identity.subject}) as id`,
   );
   const id = rows[0]?.id;
   return id ? (id as ResolvedUserId) : undefined;
+}
+
+// Who a verified sign-in session is for, or undefined when its identity is
+// bound to no one, its user is disabled, or it was signed out of. Runs on
+// every request, so each of these takes effect at once.
+export async function resolveSession(db: Db, identity: VerifiedIdentity): Promise<LocalUser | undefined> {
+  const rows = await db.execute<{ id: string; email: string }>(
+    sql`select id, email from selah.resolve_session(${identity.issuer}, ${identity.subject}, ${identity.sessionId}::uuid)`,
+  );
+  return rows[0] && { id: rows[0].id as ResolvedUserId, email: rows[0].email };
+}
+
+// From now on no token of this session is anyone's.
+export async function endSession(db: Db, issuer: string, sessionId: string): Promise<void> {
+  await db.execute(sql`select selah.end_session(${issuer}, ${sessionId}::uuid)`);
+}
+
+// Spends an invite for a verified identity, and makes its new user. False,
+// changing nothing, when the invite is not theirs to accept. `email` must be
+// what the identity's provider vouches for: see providerEmail in
+// src/lib/identity/supabase.ts.
+export async function acceptInvite(
+  db: Db,
+  identity: VerifiedIdentity,
+  invite: { codeHash: string; provider: string; email: string },
+): Promise<boolean> {
+  const rows = await db.execute<{ id: string | null }>(sql`
+    select selah.accept_invite(${invite.codeHash}, ${identity.issuer}, ${identity.subject},
+      ${identity.sessionId}::uuid, ${invite.provider}, ${invite.email}) as id`);
+  return Boolean(rows[0]?.id);
 }
 
 export class ViewerError extends Error {

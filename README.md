@@ -208,6 +208,8 @@ To skip setup, seed the test owner as well: `SELAH_SEED_TEST_OWNER=1 pnpm db:see
 | `pnpm typecheck` | Generate Next.js route types, then `tsc --noEmit` |
 | `pnpm test` | Vitest unit tests; they need no database or network (the database authorization tests are skipped without one) |
 | `pnpm test:authz` | The [database authorization](docs/authorization.md#tests) tests, on the disposable Postgres that `SELAH_AUTHZ_TEST_ADMIN_URL` names |
+| `pnpm e2e:hosted` | Playwright tests of a hosted install and its [social sign-in](docs/social-sign-in.md#tests), against Supabase's Auth server in Docker |
+| `pnpm accounts` | Invites and users of a hosted install; see [social sign-in](docs/social-sign-in.md#invites) |
 | `pnpm db:generate` | Generate a migration from changes to `src/db/schema.ts` |
 | `pnpm db:migrate` | Apply pending migrations, and make sure the app's own database login works |
 | `pnpm db:seed:fixture` | Apply pending migrations, then load the fixture the end-to-end tests run against; safe to re-run |
@@ -493,7 +495,7 @@ The pieces: `src/lib/public-url.ts` (the addresses, `permalinkPath`, `itemLinkTa
 
 For anyone building on them:
 
-- **Who is signed in**: `src/lib/auth/owner.ts`. `getOwner()` returns `{ id, email }` or `null`; `requireOwner(next?)` returns the owner or redirects to `/sign-in` (and back to `next` afterwards). Call `requireOwner()` at the top of every owner-only page and of every server action that changes something; a page's check does not protect the actions it renders. In a route handler, call `getOwner()` and answer 401 yourself. Nothing else should read the session; the Auth.js configuration is `src/auth.ts`.
+- **Who is signed in**: `src/lib/auth/owner.ts`. `getOwner()` returns `{ id, email }` or `null`; `requireOwner(next?)` returns the owner or redirects to `/sign-in` (and back to `next` afterwards). Call `requireOwner()` at the top of every owner-only page and of every server action that changes something; a page's check does not protect the actions it renders. In a route handler, call `getOwner()` and answer 401 yourself. Nothing else should read the session; the Auth.js configuration is `src/auth.ts`. A hosted install signs people in [another way](docs/social-sign-in.md), behind the same functions, and may have several: use `requireInstallOwner()` for what is the install's and not the writer's.
 - **Until there is an owner**, `src/proxy.ts` sends every page to `/setup`. That is all it does; it is not an access check.
 - **Site settings**: `getSite()` in `src/lib/site.ts` returns the one `site` row (`title`, `handle`, `defaultTranslationId`, `settings`), read once per request. `settings` is typed by `SiteSettings` in `src/lib/site-settings.ts`; add new settings there.
 - **AI keys**: `getAiKeys()` in `src/lib/ai/keys.ts` returns `{ anthropic?, voyage? }`, from the environment or the encrypted settings. Server-only: never pass a key to a client component or return it from a server action. Application code rarely needs them: `loadAiProvider()` in `src/lib/ai/load.ts` gives the install's provider.

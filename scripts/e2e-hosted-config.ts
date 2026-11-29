@@ -1,0 +1,36 @@
+import path from "node:path";
+
+// What scripts/e2e-hosted.ts and the tests in e2e/hosted/ agree on. None of
+// these secrets is any install's: they are for servers on this machine that
+// last as long as the tests.
+
+const base = Number(process.env.E2E_PORT || 3000) + 10;
+
+export const PORTS = { app: base, next: base + 1, auth: base + 2, gotrue: base + 3, github: base + 4, db: base + 5 };
+export const APP_URL = `https://localhost:${PORTS.app}`;
+export const AUTH_URL = `https://localhost:${PORTS.auth}`;
+export const ISSUER = `${AUTH_URL}/auth/v1`;
+// As the Auth container reaches it, and (by a rule of the tests') the browser.
+export const GITHUB_URL = `http://host.docker.internal:${PORTS.github}`;
+
+export const HOSTED_SECRET = "selah-e2e-hosted-server-only-not-a-real-secret";
+export const PUBLISHABLE_KEY = "sb_publishable_e2e";
+export const PROVIDER = "github";
+
+const password = "e2e-only";
+const db = (user: string, host = `localhost:${PORTS.db}`) => `postgres://${user}:${password}@${host}/selah`;
+export const DB = {
+  password,
+  admin: db("admin"),
+  // As on Supabase: what migrates is not a superuser.
+  migrator: db("postgres"),
+  app: `${db("selah_app")}?sslmode=verify-full`,
+  auth: `${db("supabase_auth_admin", "db:5432")}?search_path=auth&sslmode=disable`,
+};
+
+// The tokens are good for a little longer than the minute before their end in
+// which Selah refreshes them, so that the tests come to that too.
+export const TOKEN_SECONDS = 70;
+
+export const DIRECTORY = path.resolve(".data/e2e-hosted");
+export const LOG = path.join(DIRECTORY, "app.log");

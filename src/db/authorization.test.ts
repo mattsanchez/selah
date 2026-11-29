@@ -240,7 +240,11 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
         where n.nspname = 'selah' order by 1`;
       expect(functions.map(({ name, definer, callers }) => ({ name, definer, callers }))).toEqual([
+        { name: "accept_invite", definer: true, callers: ["selah_app"] },
+        // Supabase's Auth server's, where there is one.
+        { name: "before_user_created", definer: true, callers: [] },
         { name: "create_owner", definer: true, callers: ["selah_app"] },
+        { name: "end_session", definer: true, callers: ["selah_app"] },
         { name: "enter_service", definer: false, callers: ["selah_app"] },
         { name: "enter_viewer", definer: false, callers: ["selah_app"] },
         { name: "is_active_owner", definer: true, callers: ["selah_app"] },
@@ -249,6 +253,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "owns_tag", definer: true, callers: ["selah_user"] },
         { name: "resolve_identity", definer: true, callers: ["selah_app"] },
         { name: "resolve_local_session", definer: true, callers: ["selah_app"] },
+        { name: "resolve_session", definer: true, callers: ["selah_app"] },
         { name: "viewer", definer: false, callers: ["selah_anon", "selah_user"] },
       ]);
       for (const fn of functions) expect(fn.config, fn.name).toContain('search_path=""');
@@ -297,6 +302,20 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     it("passes the allow/deny matrix", SLOW, async () => {
       const name = await clone("matrix");
       expect(await runMatrix(asAdmin(name), asApp(name))).toEqual([]);
+    });
+
+    it("makes its tables in public as a role named selah, as Docker Compose's is", SLOW, async () => {
+      const password = await ensureRole("selah", "login superuser");
+      const name = await database("compose", { owner: "selah" });
+      await migrateTo(urlFor(name, "selah", password));
+      const tables = (schema: string) =>
+        asAdmin(name).sql`select relname from pg_class where relkind = 'r' and relnamespace = ${schema}::regnamespace order by 1`;
+      expect(await tables("selah")).toEqual([]);
+      expect(await tables("public")).toEqual(
+        await asAdmin(base).sql`select relname from pg_class where relkind = 'r' and relnamespace = 'public'::regnamespace order by 1`,
+      );
+      // Its name is not one of the app's roles.
+      await adminSql().unsafe("alter role selah nosuperuser nologin");
     });
 
     it("is idempotent about roles: a second database on the cluster migrates too", SLOW, async () => {
@@ -587,14 +606,22 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       const issuer = "https://example-ref.supabase.co/auth/v1";
       const keys = createLocalJWKSet({ keys: [{ ...(await exportJWK(publicKey)), kid: "k", alg: "ES256" }] });
       const sign = (sub: string, email: string) =>
-        new SignJWT({ role: "authenticated", email, is_anonymous: false })
+        new SignJWT({
+          role: "authenticated",
+          email,
+          is_anonymous: false,
+          session_id: crypto.randomUUID(),
+          amr: [{ method: "oauth" }],
+          app_metadata: { provider: "google", providers: ["google"] },
+        })
           .setProtectedHeader({ alg: "ES256", kid: "k" })
           .setIssuer(issuer)
           .setAudience("authenticated")
           .setSubject(sub)
           .setExpirationTime("1h")
           .sign(privateKey);
-      const options = { provider: "supabase", issuer, keys };
+      const options = { issuer, signInProvider: "google", keys };
+      await asAdmin(name).sql`insert into user_identity (provider, subject, user_id) values (${issuer}, ${SUBJECTS.a}, ${USERS.a})`;
 
       const good = await verifyToken(await sign(SUBJECTS.a, "a@example.test"), options);
       if (!good.ok) throw new Error(good.reason);
@@ -682,7 +709,9 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       await admin.unsafe(`grant ${ROLES} to authz_unsafe_login`);
       await admin.unsafe(`grant execute on function selah.enter_viewer(uuid, text), selah.resolve_identity(text, text),
         selah.enter_service(text, uuid), selah.is_active_owner(uuid), selah.owner_exists(),
-        selah.resolve_local_session(uuid, integer), selah.create_owner(text, text, text, text, text, jsonb) to authz_unsafe_login`);
+        selah.resolve_local_session(uuid, integer), selah.create_owner(text, text, text, text, text, jsonb),
+        selah.resolve_session(text, text, uuid), selah.end_session(text, uuid),
+        selah.accept_invite(text, text, text, uuid, text, text) to authz_unsafe_login`);
       await admin.unsafe("grant usage on schema selah to authz_unsafe_login");
       const login = track(connect(urlFor(name, "authz_unsafe_login", password)));
       await expect(assertSafeRole(login.db)).resolves.toBeUndefined();

@@ -19,7 +19,7 @@ What reads as whom:
 | Front page, tag and passage pages, feeds, sitemap, Open Graph images, reader, Bible search, study panel, footer, site title | anonymous, whoever is asking |
 | A permalink and its image, `/items/<id>` | the signed-in user or anonymous, with that item's link key |
 | My items, highlights, editor and its routes, saving and publishing, export, embedding a saved post | the signed-in user |
-| Who a session is for, whether there is an owner, creating the owner | `selah_app` calling one function |
+| Who a session is for, ending one, whether there is an owner, creating the owner, accepting an invite | `selah_app` calling one function |
 | Password and emailed-link sign-in | `selah_auth` |
 | AI keys and Ask's limit (also for anonymous meaning search), first-boot progress | `selah_config` |
 | Saving settings, Ask's saved answers and count | `selah_admin`, for the owner |
@@ -40,7 +40,8 @@ What reads as whom:
 - The **boot process** (Compose) and the scripts hold the migrating login. No request reaches them, but in Compose the boot process and the app share a container and a user, so code execution in the app could read the boot process's environment. The default Compose password is public and Postgres is on the app's network, so this is not a boundary against that. RLS contains a wrong query, not a compromised server.
 - **`selah_app` itself** may enter any viewer or service: its password is as sensitive as the data. `selah_auth` reads the owner's password hash, `selah_config` the sealed AI keys.
 - **`selah.create_owner`** can be called by `selah_app` while there is no owner; the setup token is checked by the app. Afterwards it does nothing.
-- **Definer functions** (`resolve_identity`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`) run as the migrating role. Each is one fixed query with a pinned `search_path`.
+- **`selah.accept_invite`** makes a user for whoever calls it with the code of an open invite and the identity and email address it is for, which the app must have verified. `selah.end_session` signs anyone out whose session id it is given.
+- **Definer functions** (`resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
 - **Ask's saved answers and the daily count** are the install's, not a user's, and only the owner reaches them.
 - **The check is made once** per process. A role widened later is noticed at the next start.
 
@@ -49,7 +50,7 @@ What reads as whom:
 | Role | Logs in | What it can do |
 | :--- | :-: | :--- |
 | The migrating role (`selah` on Compose, `postgres` on Supabase) | yes | Everything: migrations, imports, seeding, binding identities. The app refuses to run as it. |
-| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call seven `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
+| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call ten `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
 | `selah_user` | no | A signed-in user: what the policies below allow, for the user in `selah.user_id`. |
 | `selah_anon` | no | Anyone else: public items, reference text, the site's title. |
 | `selah_auth` | no | Local sign-in: reads the owner's email, password hash and session version (not once disabled); keeps sign-in link tokens. |
@@ -74,7 +75,7 @@ The roles are cluster-wide. The migration creates them only when they are missin
 | Share rows | their own | theirs | none | none | none |
 | `user` rows (not the password hash) | self | self | self | none | none |
 | Bible text, commentary, cross references, the site's title | yes | yes | yes | yes | yes |
-| `site.settings` (the sealed AI keys), `user_identity`, sign-in tokens, Ask, boot and embedding jobs | no | no | no | no | no |
+| `site.settings` (the sealed AI keys), `user_identity`, invites, ended sessions, sign-in tokens, Ask, boot and embedding jobs | no | no | no | no | no |
 
 Only an item's owner can write it, its passages, its tags, its embedding and its shares.
 No one, the owner included, can change an item's `id`, `owner_id`, `kind` or `created_at`, move a tag or a share to someone else, attach another person's tag, bind an identity, change a role, or write reference text.
@@ -89,9 +90,9 @@ How the policies are built:
 
 ## Identity
 
-1. A sign-in token is checked by `verifyToken` (`src/lib/identity/verify.ts`): its signature against the issuer's published keys, an asymmetric algorithm only, the exact issuer and audience, its expiry, a UUID subject, and that it is a signed-in, not anonymous, user's. The result is a `VerifiedIdentity`: a provider and a subject, nothing else from the token.
-2. `resolveIdentity` calls `selah.resolve_identity(provider, subject)`, which returns the user bound to that identity in `user_identity`, or nothing if there is no binding or the user is disabled. It runs on every request, so disabling a user takes effect at once, whatever their token says.
-3. **An email address never finds a user.** Bindings are made explicitly, by the migrating role; no viewer can write `user_identity`.
+1. A sign-in token is checked by `verifyToken` (`src/lib/identity/verify.ts`): its signature against the issuer's published keys, an asymmetric algorithm only, the exact issuer and audience, its expiry, a UUID subject and session, and that it is of someone who signed in, not anonymously, with the one social provider allowed. The result is a `VerifiedIdentity`: an issuer, a subject and a session, nothing else from the token.
+2. `resolveSession` calls `selah.resolve_session(issuer, subject, session)`, which returns the user bound to that identity in `user_identity`, or nothing if there is no binding, the user is disabled or the session was signed out of. It runs on every request, so each takes effect at once, whatever the token says.
+3. **An email address never finds a user.** A binding is made by accepting an invite, which makes a new user for it ([social-sign-in.md](social-sign-in.md)), or explicitly by the migrating role; no viewer can write `user_identity`.
 4. Every query of a handle from `viewerDb` (`src/db/viewer.ts`) opens a transaction, clears whatever a session-level `SET` could have left on the connection, and calls `selah.enter_viewer`, which switches to `selah_user` or `selah_anon` and records the user id and link key, all transaction-local. It refuses a connection that is already acting for someone. At COMMIT or ROLLBACK the pooled connection is back to the bare `selah_app`, which can read no table.
 
 A local session (an Auth.js cookie) goes through `selah.resolve_local_session(user, version)` on every request instead: no one once the password is reset or the owner disabled.
@@ -104,7 +105,7 @@ RLS contains a forgotten `WHERE` or a wrong id. It does not contain arbitrary SQ
 
 ## Tests
 
-`src/db/enforcement.test.ts` covers the cutover as `selah_app`: the app's own functions through each handle (sign-in, setup race, settings, Ask, embedding, drafts, unlisted links, anonymous reads), every service against every table, the refusal of unsafe and missing credentials, pooled reuse, and upgrades. `e2e/credentials.spec.ts` checks the running app's logins in `pg_stat_activity`.
+`src/db/enforcement.test.ts` covers the cutover as `selah_app`: the app's own functions through each handle (sign-in, setup race, settings, Ask, embedding, drafts, unlisted links, anonymous reads), every service against every table, the refusal of unsafe and missing credentials, pooled reuse, and upgrades. `src/db/enrollment.test.ts` covers invites and sign-in sessions the same way. `e2e/credentials.spec.ts` checks the running app's logins in `pg_stat_activity`.
 
 `src/db/authorization.test.ts` runs against a real Postgres, as real roles:
 
@@ -130,10 +131,10 @@ docker rm -f selah-authz
 ## Hosted mode
 
 `SELAH_HOSTED=1` is for a server that must never hold the migrating login (Vercel with Supabase).
-It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full`; uses a pool of two; closes setup; turns off password and emailed-link sign-in and local sessions, so until social sign-in lands it serves anonymous readers only; and reduces `/api/health` to whether it works.
+It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full`; uses a pool of two; closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
 Run migrations from an operator's machine, with `SELAH_HOSTED=1` so that they leave `selah_app`'s password to the operator.
 
-This was checked with a local TLS Postgres 17 and `next start` (including a server certificate from an untrusted CA, which is refused), not on Vercel or Supabase.
+This was checked with a local TLS Postgres 17 and `next start` (including a server certificate from an untrusted CA, which is refused), and `pnpm e2e:hosted` runs on such a server, but not on Vercel or Supabase.
 
 ## Not covered yet
 
@@ -146,4 +147,4 @@ Hosted Supabase was not used; these need checking on a real project before the p
 - The round trips a query takes between Vercel and Supabase.
 - The Supavisor session pooler, and `current_user <> session_user` behaving as here behind it.
 - Supabase's own Postgres build (15 or 17) and its `postgres` role's exact attributes.
-- Fetching the signing keys from a real project's JWKS endpoint (`supabaseJwks`), key rotation, and a project still on the legacy shared secret, whose tokens are all refused.
+- Fetching the signing keys from a real project's JWKS endpoint (`supabaseJwks`; Supabase's Auth server in a container has been), key rotation, and a project still on the legacy shared secret, whose tokens are all refused.

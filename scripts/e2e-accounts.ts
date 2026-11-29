@@ -14,7 +14,7 @@ import { loadEnv } from "./load-env";
 import { waitForBuild } from "./wait-for-build";
 
 // The journeys about two people on one browser (e2e/accounts/) need a second
-// person, and nothing in the app can sign one in yet. They get a database of
+// person, and only a hosted install signs one in. They get a database of
 // their own with one, and a server of their own on E2E_PORT + 2:
 //
 //   tsx scripts/e2e-accounts.ts serve

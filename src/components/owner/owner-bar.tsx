@@ -1,8 +1,10 @@
 import Link from "next/link";
 
 import { signOutAction } from "@/app/sign-in/actions";
+import { loginDb } from "@/db/app";
 import { getOwner } from "@/lib/auth/owner";
 import { writePath } from "@/lib/items-url";
+import { isInstallOwner } from "@/lib/owner";
 
 const link =
   "rounded-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-500";
@@ -13,8 +15,10 @@ const link =
 // the editor. It is hidden while the editor is open (globals.css).
 export async function OwnerBar() {
   let owner;
+  let settings = false;
   try {
     owner = await getOwner();
+    if (owner) settings = await isInstallOwner(loginDb(), owner.id);
   } catch {
     // No database, no session to check: render the page without the bar.
     return null;
@@ -51,9 +55,16 @@ export async function OwnerBar() {
         <Link href="/items" className={link}>
           My items
         </Link>
-        <Link href="/settings" className={link}>
-          Settings
-        </Link>
+        {settings ? (
+          <Link href="/settings" className={link}>
+            Settings
+          </Link>
+        ) : (
+          // The export is in Settings, which are the install owner's alone.
+          <a href="/export" className={link}>
+            Export
+          </a>
+        )}
         <form action={signOutAction}>
           <button type="submit" className={`cursor-pointer ${link}`}>
             Sign out
