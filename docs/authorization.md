@@ -152,6 +152,8 @@ SELAH_AUTHZ_TEST_ADMIN_URL=postgres://admin:admin@127.0.0.1:55432/admin pnpm tes
 docker rm -f selah-authz
 ```
 
+`src/db/pilot.test.ts` covers the [pilot's database checks](pilot.md#the-commands): that they pass, and fail on weakened policies.
+
 `pnpm test` skips them when `SELAH_AUTHZ_TEST_ADMIN_URL` is unset. CI runs them on Postgres 16 and 17.
 
 ## Hosted mode
@@ -164,10 +166,10 @@ This was checked with a local TLS Postgres 17 and `next start` (including a serv
 
 ## Not covered yet
 
-Hosted Supabase was not used; these need checking on a real project before the pilot:
+Hosted Supabase was not used; these need checking on a real project before the pilot. The [pilot runbook](pilot.md) has the order of work and the checks.
 
 - Supabase's default privileges are set `FOR ROLE postgres` and `FOR ROLE supabase_admin`. The migration revokes the Data API roles' defaults for the role that runs it, but cannot change `supabase_admin`'s. Turn the Data API off and check that `anon`, `authenticated` and `service_role` hold nothing on `public` after migrating.
-- `vector` lives in Supabase's `extensions` schema. Check that `selah_user`'s `search_path` finds its operators.
+- `vector` lives in Supabase's `extensions` schema. On a stand-in, a viewer then finds it only if `selah_app`'s `search_path` includes that schema: [pilot setup](pilot.md#set-up-the-real-pilot), step 4.
 - `sslmode=verify-full` against Supabase's own CA, which the server must be given (`NODE_EXTRA_CA_CERTS` here; unverified on Vercel), and `selah_app.<ref>` as the pooler's user name.
 - Vercel: whether a failed startup check stops a function (queries are refused either way), cold starts, and how many instances' pools of two fit a Free project's connection limit.
 - The round trips a query takes between Vercel and Supabase.

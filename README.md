@@ -208,6 +208,7 @@ To skip setup, seed the test owner as well: `SELAH_SEED_TEST_OWNER=1 pnpm db:see
 | `pnpm typecheck` | Generate Next.js route types, then `tsc --noEmit` |
 | `pnpm test` | Vitest unit tests; they need no database or network (the database authorization tests are skipped without one) |
 | `pnpm test:authz` | The [database authorization](docs/authorization.md#tests) tests, on the disposable Postgres that `SELAH_AUTHZ_TEST_ADMIN_URL` names |
+| `pnpm pilot` | Set up and smoke-check the two-user hosted pilot; see [the runbook](docs/pilot.md) |
 | `pnpm e2e:hosted` | Playwright tests of a hosted install and its [social sign-in](docs/social-sign-in.md#tests), against Supabase's Auth server in Docker |
 | `pnpm accounts` | Invites and users of a hosted install; see [social sign-in](docs/social-sign-in.md#invites) |
 | `pnpm db:generate` | Generate a migration from changes to `src/db/schema.ts` |
