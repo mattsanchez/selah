@@ -158,6 +158,7 @@ export function AskPanel({ bridge, active }: StudyPanelProps) {
 
           <div className="mt-4">
             <AskChat
+              userId={bridge.userId}
               key={`${bridge.translationId}|${reference}`}
               reference={reference}
               translation={bridge.translationId}

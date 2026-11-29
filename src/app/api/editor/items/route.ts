@@ -6,13 +6,14 @@ import { listTranslations } from "@/lib/bible/passage";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { formatReference, parseReference } from "@/lib/bible/reference";
 import type { ContentData } from "@/lib/editor/types";
+import { privateJson } from "@/lib/http";
 import { markdownExcerpt } from "@/lib/items/markdown";
 import { highlightColor } from "@/lib/items/palette";
 import { listTags } from "@/lib/items/queries";
 import { itemsHaveVectors, searchItems } from "@/lib/items/search";
 import { tagSlug } from "@/lib/items/tags";
 
-import { ownerOr401 } from "../owner";
+import { otherAccount, ownerOr401 } from "../owner";
 
 export const dynamic = "force-dynamic";
 
@@ -27,12 +28,14 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 export async function GET(request: NextRequest) {
   const owner = await ownerOr401();
   if (owner instanceof Response) return owner;
+  const other = otherAccount(request, owner);
+  if (other) return other;
 
   const params = request.nextUrl.searchParams;
   const passage = params.get("passage")?.trim();
   const parsed = passage ? parseReference(passage) : undefined;
   if (parsed && !parsed.ok) {
-    return Response.json({ error: parsed.error.message }, { status: 400 });
+    return privateJson({ error: parsed.error.message }, { status: 400 });
   }
   const except = params.get("except") ?? "";
   const db = ownerDb(owner);
@@ -82,5 +85,5 @@ export async function GET(request: NextRequest) {
       };
     }),
   };
-  return Response.json(data);
+  return privateJson(data);
 }

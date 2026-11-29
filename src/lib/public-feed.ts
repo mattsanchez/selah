@@ -22,6 +22,7 @@ import {
   tagPath,
   type FeedFormat,
 } from "@/lib/public-url";
+import { PRIVATE, REVOCABLE } from "@/lib/http";
 import { getDefaultTranslationId, getSite, getSiteTitle } from "@/lib/site";
 import { siteOrigin } from "@/lib/site-origin";
 import type { OgCard } from "@/lib/og/image";
@@ -113,7 +114,7 @@ export async function feed(scope: FeedScope, format: FeedFormat): Promise<Respon
     })),
   };
   return new Response(format === "rss" ? rssXml(syndication) : atomXml(syndication), {
-    headers: { "content-type": CONTENT_TYPE[format] },
+    headers: { "content-type": CONTENT_TYPE[format], "cache-control": REVOCABLE },
   });
 }
 
@@ -158,12 +159,17 @@ export function passageScope(segment: string): FeedScope | undefined {
   );
 }
 
+// For what is not there, or not for this visitor: it may be tomorrow, or may
+// have been yesterday, so the answer is not kept.
+export const notFoundResponse = () =>
+  new Response("Not found", { status: 404, headers: { "cache-control": PRIVATE } });
+
 // A feed's response, or Not Found when there is no such tag or passage.
 export async function feedOrNotFound(
   scope: FeedScope | undefined,
   format: FeedFormat,
 ): Promise<Response> {
-  return scope ? feed(scope, format) : new Response("Not found", { status: 404 });
+  return scope ? feed(scope, format) : notFoundResponse();
 }
 
 // What an item's Open Graph image shows: a highlight, and a note on a
@@ -196,7 +202,8 @@ export function itemOgCard(entry: FeedEntry, site: string): OgCard {
   };
 }
 
-// How long a shared image may be kept: a while for anything public, which
-// can still be edited or unpublished; not at all for a private item.
+// How an item's image may be kept: a public one only to be asked about again
+// before every use, as it can be edited or unpublished at any time; any other
+// not at all, as who may see it depends on who asks or on having the link.
 export const ogCacheControl = (visibility: Item["visibility"]) =>
-  visibility === "private" ? "private, no-store" : "public, max-age=600";
+  visibility === "public" ? REVOCABLE : PRIVATE;

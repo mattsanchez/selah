@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { publicDb } from "@/db/app";
 import { commentatorCards } from "@/lib/ask/commentators";
 import { formatReference } from "@/lib/bible/reference";
+import { privateJson } from "@/lib/http";
 
 import { askAccess, askPassage } from "../access";
 
@@ -18,5 +19,5 @@ export async function GET(request: NextRequest) {
 
   const { ranges, translation, t } = passage;
   const cards = await commentatorCards(publicDb(), ranges, { translationId: translation.id, t });
-  return Response.json({ reference: formatReference(ranges), cards });
+  return privateJson({ reference: formatReference(ranges), cards });
 }

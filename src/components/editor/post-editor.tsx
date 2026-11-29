@@ -43,6 +43,10 @@ import { useAutosave, type SaveStatus, type Values } from "./use-autosave";
 // note is on the verses it was written on, shown above it), and "Post".
 
 export type PostEditorProps = {
+  // The account the page is rendered for, which what is written here is of.
+  userId: string;
+  // See useAutosave.
+  ownsLegacyDrafts: boolean;
   // The item; none for a new post, which its first save makes.
   id?: string;
   kind: "reflection" | "note";
@@ -140,6 +144,8 @@ export function PostEditor(props: PostEditorProps) {
   useState(() => primePassages(props.passages));
 
   const autosave = useAutosave({
+    userId: props.userId,
+    ownsLegacyDrafts: props.ownsLegacyDrafts,
     id: props.id,
     kind,
     saved: props.saved,
@@ -350,6 +356,7 @@ export function PostEditor(props: PostEditorProps) {
   }, []);
 
   const bridge: Omit<StudyBridge, "translationId"> = {
+    userId: props.userId,
     passages: reflection,
     translations,
     ask: props.ask,
@@ -511,6 +518,32 @@ export function PostEditor(props: PostEditorProps) {
         )
       )}
 
+      {autosave.legacyDraft && (
+        <div
+          role="status"
+          data-legacy-draft
+          className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200"
+        >
+          <p>This browser has an unsaved draft from before Selah kept each account’s drafts apart.</p>
+          <span className="flex gap-3">
+            <button
+              type="button"
+              onClick={autosave.legacyDraft.recover}
+              className="cursor-pointer font-medium underline underline-offset-4"
+            >
+              It is mine: open it
+            </button>
+            <button
+              type="button"
+              onClick={autosave.legacyDraft.discard}
+              className="cursor-pointer underline-offset-4 hover:underline"
+            >
+              Discard it
+            </button>
+          </span>
+        </div>
+      )}
+
       {shownUncredited.length > 0 && (
         <div
           role="status"
@@ -542,6 +575,7 @@ export function PostEditor(props: PostEditorProps) {
                   maxLength={MAX_ITEM_TITLE_LENGTH}
                   placeholder="Title"
                   aria-label="Title"
+                  autoComplete="off"
                   aria-invalid={errors.title ? true : undefined}
                   onChange={(event) => {
                     const value = event.target.value.replace(/\n/g, " ");

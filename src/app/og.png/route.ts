@@ -1,3 +1,4 @@
+import { PUBLIC } from "@/lib/http";
 import { ogImage } from "@/lib/og/image";
 import { SITE_DESCRIPTION } from "@/lib/public-feed";
 import { getSiteTitle } from "@/lib/site";
@@ -6,6 +7,6 @@ import { getSiteTitle } from "@/lib/site";
 export async function GET() {
   return ogImage(
     { kind: "page", title: await getSiteTitle(), subtitle: SITE_DESCRIPTION },
-    { headers: { "cache-control": "public, max-age=600" } },
+    { headers: { "cache-control": PUBLIC } },
   );
 }

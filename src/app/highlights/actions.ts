@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { ownerDb } from "@/db/app";
+import { OTHER_ACCOUNT_REQUEST } from "@/lib/account";
 import { requireOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { parseReference } from "@/lib/bible/reference";
@@ -59,6 +60,8 @@ export async function createHighlightAction(
     translationId: text(form, "translationId"),
   };
   const values = { color: input.color, note: input.note };
+  // From a page another account opened: what they typed does not become this one's.
+  if (text(form, "as") !== owner.id) return { formError: OTHER_ACCOUNT_REQUEST };
 
   const db = ownerDb(owner);
   const translations = await listTranslations(db);

@@ -27,9 +27,10 @@ export default async function WritePage({ searchParams }: Props) {
 
   const ranges = kind === "note" && v ? parsePassages(v) : undefined;
   const props = await editorProps(ownerDb(owner), {
+    owner,
     kind,
     anchor: ranges && v ? { v, ranges, translationId: tr } : undefined,
     back,
   });
-  return <PostEditor {...props} />;
+  return <PostEditor key={owner.id} {...props} />;
 }

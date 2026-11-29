@@ -28,6 +28,8 @@ export function PanelTabs({ current, study, ask }: { current: "study" | "ask"; s
 }
 
 type ReaderAskPanelProps = {
+  // The account the page is rendered for.
+  userId: string;
   // What is asked about: the selected verses, or else the passage.
   reference: string;
   translationId: string;
@@ -39,7 +41,7 @@ type ReaderAskPanelProps = {
 
 // The panel the reader opens beside the passage for asking about it: in the
 // place of the study panel, and only ever for the owner.
-export function ReaderAskPanel({ reference, translationId, closeHref, studyHref, askHref }: ReaderAskPanelProps) {
+export function ReaderAskPanel({ userId, reference, translationId, closeHref, studyHref, askHref }: ReaderAskPanelProps) {
   return (
     <aside id={STUDY_PANEL_ID} tabIndex={-1} aria-labelledby="study-title" data-ask-panel className={PANEL_CLASS}>
       <div className="flex items-start justify-between gap-4">
@@ -61,7 +63,7 @@ export function ReaderAskPanel({ reference, translationId, closeHref, studyHref,
       {/* Without a selection there is no study to go back to. */}
       {studyHref && <PanelTabs current="ask" study={studyHref} ask={askHref} />}
       <div className="mt-4">
-        <AskChat reference={reference} translation={translationId} />
+        <AskChat userId={userId} reference={reference} translation={translationId} />
       </div>
     </aside>
   );

@@ -16,6 +16,8 @@ import { MAX_NOTE_LENGTH } from "@/lib/items/validate";
 type HighlightFormProps =
   | {
       kind: "new";
+      // The account the page was rendered for.
+      userId: string;
       // The selected verses and the page they are on, as the reader's `v`
       // parameter, path segment and `t` parameter write them.
       v: string;
@@ -52,6 +54,7 @@ export function HighlightForm(props: HighlightFormProps) {
     >
       {isNew ? (
         <>
+          <input type="hidden" name="as" value={props.userId} />
           <input type="hidden" name="v" value={props.v} />
           <input type="hidden" name="p" value={props.p} />
           <input type="hidden" name="t" value={props.t ?? ""} />

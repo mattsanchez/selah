@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Request, type Route } from "@playwright/test";
 
-import { backdateItem, createOwnerItem, deleteOwnerItems, saveElsewhere, storedItem } from "./db";
+import { backdateItem, createOwnerItem, deleteOwnerItems, ownerId, saveElsewhere, storedItem } from "./db";
 import { editor, publish, writeAtEnd } from "./editor";
 import { OWNER_STATE } from "./owner";
 
@@ -188,7 +188,7 @@ test.describe("another tab saved the post since", () => {
     await expect(post.body).toContainText("Start. Saved elsewhere.");
     await expect(post.body).not.toContainText("Typed here.");
     await expect(post.status).toHaveAttribute("data-save-status", "saved");
-    expect(await page.evaluate((key) => localStorage.getItem(key), `selah:draft:${id}`)).toBeNull();
+    expect(await page.evaluate((key) => localStorage.getItem(key), `selah:draft:u:${await ownerId()}:${id}`)).toBeNull();
     expect(await stored(id)).toBe("Start. Saved elsewhere.");
   });
 });

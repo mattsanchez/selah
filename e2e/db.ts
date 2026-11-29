@@ -38,6 +38,10 @@ export function clearTestOwnerItems(): Promise<void> {
   });
 }
 
+export function ownerId(): Promise<string> {
+  return withDb(async (sql) => (await sql<{ id: string }[]>`select id from "user" where email = ${TEST_OWNER.email}`)[0].id);
+}
+
 // Deletes the test owner's items with a tag that starts with this: what a
 // retried test left behind.
 export function deleteItemsTagged(prefix: string): Promise<void> {

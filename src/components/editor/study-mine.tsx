@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { checkAccount } from "@/components/account/account-state";
+import { ACCOUNT_HEADER } from "@/lib/account";
 import type { ContentData, ContentItem } from "@/lib/editor/types";
 import { itemLinkPath } from "@/lib/items-url";
 
@@ -48,7 +50,9 @@ export function MinePanel({ bridge, active }: StudyPanelProps) {
           ...(wanted.exact && { exact: "1" }),
           ...(bridge.itemId && { except: bridge.itemId }),
         })}`,
+        { headers: { [ACCOUNT_HEADER]: bridge.userId } },
       );
+      if (response.status === 401 || response.status === 409) checkAccount();
       const body = (await response.json()) as ContentData | { error: string };
       if (ask !== asked.current) return;
       if ("error" in body) {

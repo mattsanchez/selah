@@ -23,6 +23,8 @@ import { SearchPanel } from "./study-search";
 
 // What a panel can do with the post, and what it shares with the others.
 export type StudyBridge = {
+  // The account the page was rendered for.
+  userId: string;
   // Whether passages can go in this post: a reflection's can, a note's not.
   passages: boolean;
   // Every loaded translation, the site's default first, and the one the

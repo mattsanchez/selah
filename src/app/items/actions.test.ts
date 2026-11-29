@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(),
+  getOwner: vi.fn(),
   createItem: vi.fn(),
   deleteItem: vi.fn(),
   getItem: vi.fn(),
@@ -17,7 +18,7 @@ const mocks = vi.hoisted(() => ({
   }),
 }));
 
-vi.mock("@/lib/auth/owner", () => ({ requireOwner: mocks.requireOwner }));
+vi.mock("@/lib/auth/owner", () => ({ requireOwner: mocks.requireOwner, getOwner: mocks.getOwner }));
 vi.mock("@/db/app", () => ({ ownerDb: () => ({}) }));
 vi.mock("@/lib/items/queries", () => ({
   createItem: mocks.createItem,
@@ -51,7 +52,7 @@ function form(fields: Record<string, string>): FormData {
   return data;
 }
 
-const draft = (changes = {}) => ({ id: ITEM, title: "", markdown: "", tags: "", ...changes });
+const draft = (changes = {}) => ({ as: OWNER.id, id: ITEM, title: "", markdown: "", tags: "", ...changes });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -69,19 +70,23 @@ beforeEach(() => {
 describe("a visitor who is not signed in", () => {
   beforeEach(() => {
     mocks.requireOwner.mockRejectedValue(new Error("redirect:/sign-in"));
+    mocks.getOwner.mockResolvedValue(null);
   });
 
   it("cannot write, publish or delete anything", async () => {
     const refused = "redirect:/sign-in";
     await expect(createReflectionAction(form({ v: "john-3.16" }))).rejects.toThrow(refused);
-    await expect(createDraftAction({ ...draft({ markdown: "Hi" }), kind: "note" })).rejects.toThrow(refused);
     await expect(publishItemAction({ id: ITEM, visibility: "public" })).rejects.toThrow(refused);
-    await expect(saveItemAction(draft({ markdown: "Changed" }))).rejects.toThrow(refused);
     await expect(setVisibilityAction(form({ id: ITEM, visibility: "public" }))).rejects.toThrow(refused);
     await expect(deleteItemAction(form({ id: ITEM }))).rejects.toThrow(refused);
     await expect(checkUncreditedAction({ id: ITEM })).rejects.toThrow(refused);
 
-    expect(mocks.requireOwner).toHaveBeenCalledTimes(7);
+    // The editor's saves answer, so the page keeps its text.
+    const answered = { ok: false, otherAccount: true };
+    expect(await createDraftAction({ ...draft({ markdown: "Hi" }), kind: "note" })).toMatchObject(answered);
+    expect(await saveItemAction(draft({ markdown: "Changed" }))).toMatchObject(answered);
+
+    expect(mocks.requireOwner).toHaveBeenCalledTimes(5);
     for (const touched of [
       mocks.createItem,
       mocks.deleteItem,
@@ -99,11 +104,12 @@ describe("a visitor who is not signed in", () => {
 describe("the owner", () => {
   beforeEach(() => {
     mocks.requireOwner.mockResolvedValue(OWNER);
+    mocks.getOwner.mockResolvedValue(OWNER);
   });
 
   it("reflects on the selected verses: a private draft with their card, and its passage", async () => {
     await expect(
-      createReflectionAction(form({ v: "romans-8.38-39", translationId: "kjv" })),
+      createReflectionAction(form({ as: OWNER.id, v: "romans-8.38-39", translationId: "kjv" })),
     ).rejects.toThrow(`redirect:/items/${ITEM}/edit`);
     expect(mocks.createItem).toHaveBeenCalledExactlyOnceWith(
       {},
@@ -117,12 +123,13 @@ describe("the owner", () => {
   });
 
   it("starts a reflection on no passage", async () => {
-    await expect(createReflectionAction(form({}))).rejects.toThrow(`redirect:/items/${ITEM}/edit`);
+    await expect(createReflectionAction(form({ as: OWNER.id }))).rejects.toThrow(`redirect:/items/${ITEM}/edit`);
     expect(mocks.createItem.mock.calls[0][1]).toMatchObject({ markdown: "", passages: [] });
   });
 
   it("makes a new reflection by its first save, with the passages of its cards", async () => {
     const result = await createDraftAction({
+      as: OWNER.id,
       kind: "reflection",
       title: " Abide ",
       markdown: "[[John 15:4-5 | KJV]]\n\nRemain.",
@@ -144,6 +151,7 @@ describe("the owner", () => {
 
   it("makes a new note on the verses it was written on, private until posted", async () => {
     await createDraftAction({
+      as: OWNER.id,
       kind: "note",
       title: "ignored",
       markdown: "Be still.",
@@ -167,11 +175,11 @@ describe("the owner", () => {
   });
 
   it("makes nothing that is not valid, and says why", async () => {
-    expect(await createDraftAction({ kind: "note", title: "", markdown: "  ", tags: "" })).toEqual({
+    expect(await createDraftAction({ as: OWNER.id, kind: "note", title: "", markdown: "  ", tags: "" })).toEqual({
       ok: false,
       errors: { markdown: "Write the note first." },
     });
-    expect(await createDraftAction({ kind: "highlight", title: "", markdown: "x", tags: "" } as never)).toMatchObject({
+    expect(await createDraftAction({ as: OWNER.id, kind: "highlight", title: "", markdown: "x", tags: "" } as never)).toMatchObject({
       ok: false,
     });
     expect(await createDraftAction(null as never)).toMatchObject({ ok: false });
@@ -237,7 +245,7 @@ describe("the owner", () => {
     expect(await saveItemAction(draft())).toMatchObject({ ok: false });
     expect(await saveItemAction(draft({ id: "1 or 1=1" }))).toMatchObject({ ok: false });
     // Called by hand with something that is not what the editor sends.
-    expect(await saveItemAction({ id: ITEM } as never)).toMatchObject({ ok: false });
+    expect(await saveItemAction({ as: OWNER.id, id: ITEM } as never)).toMatchObject({ ok: false });
     expect(await saveItemAction(null as never)).toMatchObject({ ok: false });
     expect(mocks.saveItemContent).not.toHaveBeenCalled();
   });
@@ -287,10 +295,10 @@ describe("the owner", () => {
 
   it("makes a new post with its first save's token", async () => {
     const token = "11111111-1111-4111-8111-111111111111";
-    await createDraftAction({ kind: "reflection", title: "", markdown: "First.", tags: "", token });
+    await createDraftAction({ as: OWNER.id, kind: "reflection", title: "", markdown: "First.", tags: "", token });
     expect(mocks.createItem.mock.calls[0][1]).toMatchObject({ saveToken: token });
     expect(
-      await createDraftAction({ kind: "reflection", title: "", markdown: "First.", tags: "", token: "x" }),
+      await createDraftAction({ as: OWNER.id, kind: "reflection", title: "", markdown: "First.", tags: "", token: "x" }),
     ).toMatchObject({ ok: false });
   });
 
@@ -316,6 +324,32 @@ describe("the owner", () => {
   });
 });
 
+describe("a page another account opened", () => {
+  const OTHER = { id: "9c1e4d2a-7b6f-4a3c-8e5d-0f1a2b3c4d5e", email: "other@selah.test" };
+  const token = "11111111-1111-4111-8111-111111111111";
+
+  beforeEach(() => {
+    mocks.requireOwner.mockResolvedValue(OTHER);
+    mocks.getOwner.mockResolvedValue(OTHER);
+  });
+
+  it("makes and saves nothing as the account signed in now", async () => {
+    const answered = { ok: false, otherAccount: true, formError: expect.stringMatching(/kept in this browser/) };
+    for (const as of [OWNER.id, undefined, null, "", OTHER.email, [OTHER.id], OTHER.id.toUpperCase()]) {
+      const sent = { title: "", markdown: "Private.", tags: "", as: as as string };
+      expect(await createDraftAction({ ...sent, kind: "reflection", token })).toEqual(answered);
+      expect(await saveItemAction({ ...sent, id: ITEM, token, after: [null] })).toEqual(answered);
+      // Nor without save tokens, as an editor loaded long ago would.
+      expect(await saveItemAction({ ...sent, id: ITEM })).toEqual(answered);
+    }
+    await expect(createReflectionAction(form({ as: OWNER.id, v: "john-3.16" }))).rejects.toThrow("redirect:/");
+    await expect(createReflectionAction(form({ v: "john-3.16" }))).rejects.toThrow("redirect:/");
+    for (const touched of [mocks.createItem, mocks.getItem, mocks.saveItemContent]) {
+      expect(touched).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("checking a post for a note's words without its credit", () => {
   const match = {
     sourceId: "tyndale",
@@ -331,6 +365,7 @@ describe("checking a post for a note's words without its credit", () => {
 
   beforeEach(() => {
     mocks.requireOwner.mockResolvedValue(OWNER);
+    mocks.getOwner.mockResolvedValue(OWNER);
     mocks.getItem.mockResolvedValue({ id: ITEM, kind: "reflection", markdown: "Saved words." });
   });
 

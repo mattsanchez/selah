@@ -1,15 +1,18 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Two app servers, from one build:
+// Three app servers, from one build:
 //
 // - the fixture server (E2E_PORT, default 3000): the seeded fixture plus the
 //   test owner. Every journey but the first runs here, signed out unless it
 //   asks for the owner's session (see e2e/owner.ts).
 // - the fresh-install server (E2E_PORT + 1): its own database with no owner,
 //   recreated before each run. Journey 1 runs here, alone and in order.
+// - the accounts server (E2E_PORT + 2): its own database with a second
+//   account, for two people on one browser (scripts/e2e-accounts.ts).
 const port = Number(process.env.E2E_PORT || 3000);
 const baseURL = `http://127.0.0.1:${port}`;
 const freshInstallURL = `http://127.0.0.1:${port + 1}`;
+const accountsURL = `http://127.0.0.1:${port + 2}`;
 
 const chrome = devices["Desktop Chrome"];
 
@@ -28,10 +31,11 @@ export default defineConfig({
     { name: "owner-session", testMatch: /owner\.setup\.ts$/, use: chrome },
     {
       name: "chromium",
-      testIgnore: /fresh-install\//,
+      testIgnore: /(fresh-install|accounts)\//,
       dependencies: ["owner-session"],
       use: chrome,
     },
+    { name: "accounts", testMatch: /accounts\/.*\.spec\.ts$/, use: { ...chrome, baseURL: accountsURL } },
     // Puts the fresh-install database back to "no owner", then runs journey 1.
     { name: "fresh-install-reset", testMatch: /fresh-install\/reset\.setup\.ts$/ },
     {
@@ -55,6 +59,12 @@ export default defineConfig({
     {
       command: "pnpm e2e:serve:fresh-install",
       url: `${freshInstallURL}/api/health`,
+      reuseExistingServer: true,
+      timeout: 240_000,
+    },
+    {
+      command: "pnpm e2e:serve:accounts",
+      url: `${accountsURL}/api/health`,
       reuseExistingServer: true,
       timeout: 240_000,
     },

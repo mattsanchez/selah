@@ -10,6 +10,8 @@ import type { Item } from "@/lib/items/queries";
 import { readerPath } from "@/lib/reader-url";
 
 type SelectionWritingProps = {
+  // The account the page is rendered for.
+  userId: string;
   // The page and the selection, as <SelectionHighlights> has them.
   ranges: readonly VerseRange[];
   t?: string;
@@ -27,6 +29,7 @@ const VISIBILITY = { private: "Private", unlisted: "Unlisted", public: "Public" 
 // what the owner has already written on these verses is listed.
 // Rendered for the signed-in owner only.
 export function SelectionWriting({
+  userId,
   ranges,
   t,
   selection,
@@ -46,6 +49,7 @@ export function SelectionWriting({
 
       <div className="flex flex-wrap items-center gap-2">
         <form action={createReflectionAction}>
+          <input type="hidden" name="as" value={userId} />
           <input type="hidden" name="v" value={v} />
           <input type="hidden" name="translationId" value={translationId} />
           <Button type="submit" aria-label={`Reflect on ${reference}`}>

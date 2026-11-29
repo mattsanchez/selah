@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 
 import type { PostEditorProps } from "@/components/editor/post-editor";
+import { loginDb } from "@/db/app";
 import type { Db } from "@/db/client";
 import { loadAiProvider } from "@/lib/ai/load";
 import { listTranslations } from "@/lib/bible/passage";
@@ -13,6 +14,7 @@ import { itemsPath } from "@/lib/items-url";
 import { parseDocument } from "@/lib/items/cards";
 import type { Item } from "@/lib/items/queries";
 import { formatTags } from "@/lib/items/tags";
+import { isInstallOwner, type Owner } from "@/lib/owner";
 import { getDefaultTranslationId } from "@/lib/site";
 
 // What the editor page hands <PostEditor>: the post as saved, the verses of
@@ -20,6 +22,8 @@ import { getDefaultTranslationId } from "@/lib/site";
 // translations, and where "back" goes. /write and /items/<id>/edit share it.
 
 type EditorPageInput = {
+  // Whose page it is.
+  owner: Owner;
   item?: Item;
   kind: "reflection" | "note";
   // A new note's verses, selected in the reader, and the translation read.
@@ -37,7 +41,7 @@ function backLink(back: string | undefined, kind: "reflection" | "note") {
   };
 }
 
-export async function editorProps(db: Db, { item, kind, anchor, back }: EditorPageInput): Promise<PostEditorProps> {
+export async function editorProps(db: Db, { owner, item, kind, anchor, back }: EditorPageInput): Promise<PostEditorProps> {
   const defaultId = await getDefaultTranslationId();
   const translations = await listTranslations(db, defaultId);
   const context = { translations, defaultId };
@@ -79,6 +83,10 @@ export async function editorProps(db: Db, { item, kind, anchor, back }: EditorPa
   const firstCard = parseDocument(markdown).find((segment) => segment.type === "card");
   const studyCookie = (await cookies()).get(STUDY_COOKIE)?.value;
   return {
+    userId: owner.id,
+    // Text kept before accounts were kept apart is the install's owner's: no
+    // one else could sign in then.
+    ownsLegacyDrafts: await isInstallOwner(loginDb(), owner.id),
     id: item?.id,
     kind,
     saved: { title: item?.title ?? "", markdown, tags: formatTags(item?.tags ?? []) },

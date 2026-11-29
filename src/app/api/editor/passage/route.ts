@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { publicDb } from "@/db/app";
 import { listTranslations } from "@/lib/bible/passage";
 import { loadPassage } from "@/lib/editor/passage-data";
+import { privateJson } from "@/lib/http";
 import { getDefaultTranslationId } from "@/lib/site";
 
 import { ownerOr401 } from "../owner";
@@ -30,5 +31,5 @@ export async function GET(request: NextRequest) {
     },
     { translations, defaultId },
   );
-  return Response.json(data);
+  return privateJson(data);
 }

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FeedEntry } from "@/lib/items/feed";
 import type { Item } from "@/lib/items/queries";
 
-import { entryDescription, itemOgCard } from "./public-feed";
+import { entryDescription, itemOgCard, ogCacheControl } from "./public-feed";
 
 const item = (values: Partial<Item>): Item => ({
   id: "3f9a2c1b-7d4e-4c2a-9b1e-0c5d2e8f1a3b",
@@ -68,5 +68,13 @@ describe("a post with an uncredited quote", () => {
     const card = itemOgCard(only, "Selah");
     expect(card).toMatchObject({ kind: "article", title: "Note", excerpt: "" });
     expect(JSON.stringify(card)).not.toMatch(/words of the note|tyndale/i);
+  });
+});
+
+describe("how an item's image may be cached", () => {
+  it("is not at all, unless anyone may see it, and then only to be asked about again", () => {
+    expect(ogCacheControl("private")).toBe("private, no-store");
+    expect(ogCacheControl("unlisted")).toBe("private, no-store");
+    expect(ogCacheControl("public")).toBe("public, max-age=0, must-revalidate");
   });
 });

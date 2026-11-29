@@ -1,7 +1,8 @@
 import { publicDb } from "@/db/app";
 import { getPassages, listTranslations } from "@/lib/bible/passage";
+import { PUBLIC } from "@/lib/http";
 import { ogImage } from "@/lib/og/image";
-import { passageScope } from "@/lib/public-feed";
+import { notFoundResponse, passageScope } from "@/lib/public-feed";
 import { getDefaultTranslationId, getSiteTitle } from "@/lib/site";
 
 // A passage page's Open Graph image (src/lib/og/image.tsx): the passage's
@@ -11,7 +12,7 @@ export async function GET(
   { params }: RouteContext<"/passage/[reference]/og.png">,
 ) {
   const scope = passageScope((await params).reference);
-  if (scope?.kind !== "passage") return new Response("Not found", { status: 404 });
+  if (scope?.kind !== "passage") return notFoundResponse();
   const db = publicDb();
   const [translation] = await listTranslations(db, await getDefaultTranslationId());
   // The start of the passage is all the image has room for.
@@ -31,6 +32,6 @@ export async function GET(
           site: await getSiteTitle(),
         }
       : { kind: "page", label: "Passage", title: scope.reference, site: await getSiteTitle() },
-    { headers: { "cache-control": "public, max-age=600" } },
+    { headers: { "cache-control": PUBLIC } },
   );
 }

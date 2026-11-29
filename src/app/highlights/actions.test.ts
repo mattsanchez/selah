@@ -42,7 +42,7 @@ function form(fields: Record<string, string>): FormData {
 }
 
 const newHighlight = () =>
-  form({ v: "john-3.16-17", p: "john-3.16-21", t: "bsb,web", translationId: "bsb", color: "green", note: "A note" });
+  form({ as: OWNER.id, v: "john-3.16-17", p: "john-3.16-21", t: "bsb,web", translationId: "bsb", color: "green", note: "A note" });
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -122,6 +122,16 @@ describe("the owner", () => {
     expect((await createHighlightAction({}, newHighlight())).formError).toBe(
       "None of the translations loaded here has those verses.",
     );
+    expect(mocks.createItem).not.toHaveBeenCalled();
+  });
+
+  it("makes nothing of what another account typed, on a page it opened", async () => {
+    const data = newHighlight();
+    data.set("as", "9c1e4d2a-7b6f-4a3c-8e5d-0f1a2b3c4d5e");
+    const state = await createHighlightAction({}, data);
+    expect(state).toEqual({ formError: expect.stringMatching(/signed in as someone else/) });
+    data.delete("as");
+    expect((await createHighlightAction({}, data)).formError).toMatch(/signed in as someone else/);
     expect(mocks.createItem).not.toHaveBeenCalled();
   });
 
