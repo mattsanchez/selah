@@ -92,13 +92,13 @@ Supabase's HTTP API is called directly (`src/lib/identity/supabase.ts`, four cal
 | :--- | :--- |
 | Enrollment as `selah_app` on a real Postgres: wrong identity, replay, concurrency, expiry, disabled users, no claiming by email, every other role refused, the hook | `src/db/enrollment.test.ts` (`pnpm test:authz`) |
 | Tokens, cookies, configuration, redirects, what the API's answers are taken to mean | `src/lib/identity/*.test.ts`, `src/lib/env.test.ts`, `src/lib/safe-path.test.ts` |
-| The whole of it in a browser | `e2e/hosted/` (`pnpm e2e:hosted`) |
+| The whole of it in a browser, and the [pilot's checks](pilot.md#the-commands) against it | `e2e/hosted/` (`pnpm e2e:hosted`) |
 
 `pnpm e2e:hosted` needs Docker and `openssl`. It builds the app and serves it as a hosted install is served, over HTTPS, as `selah_app` on a Postgres of its own with verified TLS, migrated by a role that is not a superuser. Sign-in is by Supabase's Auth server (GoTrue v2.199.0, in a container) with the keys, hook and redirect allowlist described above. Only GitHub is made up, by `scripts/e2e-hosted.ts`. It uses no account, key or network beyond the images, and `E2E_PORT` + 10 to + 15.
 
 ## Not covered yet
 
-To be checked on a real project, before the pilot:
+To be checked on a real project, before the pilot (see the [pilot runbook](pilot.md)):
 
 - A real Google or GitHub, with its consent screen, its OAuth client and its own idea of a verified email. The harness can only stand in for GitHub; **nothing has exercised Google's path through Supabase**.
 - A hosted Supabase project: its gateway, its version of Auth, its rate limits, its signing keys and their rotation, the hook as its dashboard sets it, pausing and resuming.

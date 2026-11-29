@@ -1,0 +1,230 @@
+# The two-user pilot: setup and smoke checks
+
+How to set up the hosted pilot (two invited people, Vercel and Supabase Free, sample data only) and check it, and how to rehearse that on one machine first.
+
+**No Supabase project, Vercel deployment or real sign-in provider has been used.**
+The [rehearsals](#rehearse-on-one-machine) have run; the [setup on real services](#set-up-the-real-pilot) has not, and creating its accounts needs the owner's go-ahead.
+
+This page has the order of work. The settings themselves are in [social sign-in](social-sign-in.md) and in [database authorization](authorization.md#hosted-mode).
+
+## Still the owner's to decide
+
+| Decision | What it holds up | Here |
+| :--- | :--- | :--- |
+| Google or GitHub | Real setup from step 1. Decide before the first invite: see [provider](#provider-specific-settings). | A parameter: `SELAH_SIGN_IN_PROVIDER` |
+| Whether a named recipient sees later edits | [Sharing](authorization.md#sharing-with-named-users), which is off | `PENDING` in `pnpm pilot check` |
+| What the public pages and feeds show once others publish | [Attribution](authorization.md#audit-who-public-posts-are-attributed-to), which is wrong for a member's posts in Atom | `PENDING` in `pnpm pilot check` |
+
+So the pilot cannot yet pass the parts about named shares and feeds.
+A `PENDING` line is not a pass.
+The assertions for each go where `PENDING` is in `scripts/pilot-checks.ts` once it is decided; the check that a share gives its recipient nothing is then to be replaced.
+
+## Who holds which secret
+
+| Secret or setting | Operator's machine | Vercel, Production only | Supabase |
+| :--- | :-: | :-: | :-: |
+| `DATABASE_URL`: the migrating role, `postgres` | for the command at hand | **never** | |
+| `SELAH_APP_DATABASE_URL`: `selah_app` | for `pnpm pilot check` | yes, Sensitive | the role's password |
+| `SELAH_SECRET` | | yes, Sensitive | |
+| `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER` | for invites and checks | yes | |
+| `SELAH_URL`, `SELAH_HOSTED=1`, `AI_PROVIDER=none` | for invites and checks | yes | |
+| The OAuth client's secret | | | provider settings only |
+| A secret or `service_role` API key | **not used** | **never** | |
+
+- Preview deployments get no database URL and no secret.
+- Two environments on the operator's machine, in two shells: **migrator** (`DATABASE_URL`) and **runtime** (what Vercel has). `pnpm pilot check` refuses to run with both.
+- `pnpm pilot` reads no `.env` file and has no default database. `pnpm db:migrate` and `pnpm accounts` do read `.env`, and without `DATABASE_URL` go to the Docker Compose database. Run them where there is no `.env`, with `DATABASE_URL` set.
+- Keep both environments out of the repository and out of shell history.
+
+## The commands
+
+| Command | Login | What it does | Writes |
+| :--- | :--- | :--- | :--- |
+| `SELAH_HOSTED=1 pnpm db:migrate` | migrator | Migrates; leaves `selah_app`'s password to you | schema, roles |
+| `pnpm pilot seed` | migrator | The committed Bible fixture (John, Psalms and Romans in BSB, WEB, KJV) and the site row. No study texts, vectors or people. Safe to re-run. A database elsewhere must be named again with `--target <host>` | yes |
+| `pnpm pilot identities --provider <p>` | migrator | Two made-up users, each by an invite accepted for an identity. Only on this machine, with no other users | scratch only |
+| `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold | no |
+| `pnpm pilot storage [--limit-mb 500]` | migrator | The databases' and largest tables' sizes. Fails at the limit | no |
+| `pnpm pilot env` | runtime | The environment is complete for hosted mode and sign-in, with no migrating login | no |
+| `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, shares open nothing yet | in one transaction, always rolled back |
+| `pnpm pilot auth` | runtime | With the publishable key: asymmetric signing keys, only the one provider on, where the provider sends people back, no table from the Data API | no |
+| `pnpm pilot site` | runtime | As a visitor to `SELAH_URL`: health, public pages and feeds, a seeded chapter, private pages and APIs closed, the callback's address and caching | no |
+
+Each prints one line per check and exits 1 if any failed.
+`pnpm accounts` (invites, disabling) is described in [social sign-in](social-sign-in.md#invites).
+
+`pilot check` uses the app's own query functions, but changes viewer within its one transaction, which the app never does. That is so that what it writes is never committed: no one, a visitor to the live site included, can see it.
+It does not replace `pnpm test:authz`, the full matrix, which creates databases and roles: **never run that against the pilot**, or against anything you want to keep.
+
+## Rehearse on one machine
+
+Neither rehearsal uses an account, a key or a service outside the machine.
+
+### 1. A clean scratch database
+
+Needs Docker, `psql` and `pnpm install`. The container is a cluster of its own, because Selah's roles are cluster-wide: do not use the development database.
+`scripts/pilot-scratch.sql` stands in for the parts of Supabase that matter here: a migrating `postgres` that is not a superuser, the Auth and Data API roles with their default grants, and pgvector in an `extensions` schema. It is not Supabase.
+The passwords are for this throwaway container only.
+
+```sh
+docker run -d --name selah-pilot-scratch -e POSTGRES_USER=admin -e POSTGRES_PASSWORD=admin \
+  -e POSTGRES_DB=pilot -p 127.0.0.1:55437:5432 pgvector/pgvector:pg17
+until docker exec selah-pilot-scratch pg_isready -h 127.0.0.1 -U admin -d pilot; do sleep 1; done
+docker exec -i selah-pilot-scratch psql -v ON_ERROR_STOP=1 -q -U admin -d pilot < scripts/pilot-scratch.sql
+
+export DATABASE_URL=postgres://postgres:scratch@127.0.0.1:55437/pilot
+SELAH_HOSTED=1 pnpm db:migrate
+psql "$DATABASE_URL" -c "alter role selah_app login password 'scratch-app'"
+psql "$DATABASE_URL" -c 'alter role selah_app set search_path = "$user", public, extensions'
+pnpm pilot seed
+pnpm pilot identities --provider google     # or github; prints --users <A>,<B>
+pnpm pilot audit
+pnpm pilot storage
+```
+
+Then the preflight, with the app's login and nothing of the migrator's. `--plaintext` is accepted only for a database on this machine, and is reported as a skipped TLS check.
+
+```sh
+env -u DATABASE_URL SELAH_APP_DATABASE_URL=postgres://selah_app:scratch-app@127.0.0.1:55437/pilot \
+  pnpm pilot check --plaintext --users <A>,<B>
+```
+
+All checks should pass, with one skip (TLS) and two pending.
+Leave out the `search_path` line, and it fails with `type "vector" does not exist`.
+
+```sh
+unset DATABASE_URL
+docker rm -f -v selah-pilot-scratch
+```
+
+### 2. Verified TLS, Supabase's Auth server and the served app
+
+```sh
+pnpm exec playwright install chromium     # once
+pnpm e2e:hosted                           # E2E_PORT=4300 if 3010 to 3015 are taken
+```
+
+The [hosted harness](social-sign-in.md#tests) builds the app and serves it hosted over HTTPS, against Postgres with verified TLS and Supabase's Auth server (GoTrue v2.199.0), with only GitHub made up. It seeds with the same code as `pnpm pilot seed`.
+`e2e/hosted/pilot.spec.ts` runs `env`, `auth`, `site`, `audit`, `storage` and `check` there as an operator would. Its two users are enrolled through invites and GoTrue. It also shows that `check` fails without the certificate authority, with the migrating login beside the app's, and `auth` against the wrong provider.
+`src/db/pilot.test.ts` (part of `pnpm test:authz`) shows that `check` fails when a policy lets B read or change A's posts, or a share opens one.
+
+Not rehearsed: Google (the harness has no stand-in for it), a pooler, Vercel.
+
+## Set up the real pilot
+
+Needs the owner's go-ahead and the provider decision.
+Sample data only: Free has no backups.
+
+Dashboard names are as the vendors' documentation had them on 2026-11-29; where they differ, the setting is what matters.
+
+1. **Create the Supabase project**, before migrating, so that the roles the migrations grant to exist. Note its region.
+   - Download its CA certificate (Database settings, SSL Configuration) and turn on "Enforce SSL on incoming connections".
+   - [Turn the Data API off](https://supabase.com/docs/guides/api/securing-your-api).
+   - [Move to asymmetric signing keys](https://supabase.com/docs/guides/auth/signing-keys): migrate the JWT secret, then rotate to the new key. Tokens signed with the legacy secret are refused.
+2. **Connect through the session pooler** (shared pooler, port 5432). A Free project's direct connection is IPv6 only; [the shared pooler is IPv4](https://supabase.com/docs/guides/database/connecting-to-postgres). The user names are `postgres.<ref>` and `selah_app.<ref>`. Do not use the transaction pooler (6543): with postgres.js it [can return mismatched rows](https://supabase.com/docs/guides/database/postgres-js), which row-level security cannot prevent.
+3. **Migrate**, in the migrator shell:
+   ```sh
+   export NODE_EXTRA_CA_CERTS=/path/to/the-ca.crt
+   export DATABASE_URL='postgres://postgres.<ref>:...@<pooler host>:5432/postgres?sslmode=verify-full'
+   SELAH_HOSTED=1 pnpm db:migrate
+   ```
+4. **Give `selah_app` its login.** Make a long random password of letters and digits. In `psql`, as the migrator, `\password` sends only its verifier, so the password reaches no statement or log:
+   ```sql
+   alter role selah_app login;
+   \password selah_app
+   ```
+   Then see where pgvector is (`select extnamespace::regnamespace from pg_extension where extname = 'vector';`). Unless it is `public`:
+   ```sql
+   alter role selah_app set search_path = "$user", public, extensions;
+   ```
+5. **Seed, audit, measure:**
+   ```sh
+   pnpm pilot seed --title "…" --handle … --target <pooler host>
+   pnpm pilot audit
+   pnpm pilot storage
+   ```
+   The seed is required: a hosted install has no setup screen, and accepting an invite makes no site row.
+6. **Set up sign-in**: the [project settings](social-sign-in.md#configuration), with the [provider's](#provider-specific-settings). The hook comes after migrating. The redirect allowlist and Site URL need the site's address, so settle the production domain first.
+7. **Set up Vercel**: Production environment only, with the [variables above](#who-holds-which-secret) plus the CA certificate. Choose the [function region](https://vercel.com/docs/functions/configuring-functions/region) nearest the database; the default is `iad1`, and each query costs [several round trips](authorization.md#status-enforced). The build is the ordinary `pnpm build`. Check the plan's terms allow this use.
+   - **The CA certificate is the least certain step.** Locally it is `NODE_EXTRA_CA_CERTS`, which Node reads as it starts. Vercel's documentation does not say how to give a function a file for it, and nothing in this repository includes one in the build. Expect to need a code change. Do not weaken `sslmode` to get past it; hosted mode refuses that.
+8. **Check, before inviting anyone.** In the runtime shell, with Vercel's values:
+   ```sh
+   pnpm pilot env && pnpm pilot auth && pnpm pilot site
+   ```
+   `env` checks the shell it runs in, not Vercel: compare the two by hand.
+9. **Invite the two people** from the migrator shell, which for this also needs `SELAH_HOSTED=1`, `SELAH_URL` and the three sign-in variables: `pnpm accounts invite <email> --owner --handle <handle>` for one and `pnpm accounts invite <email> --handle <handle>` for the other. After both have accepted, `pnpm accounts users` has their ids.
+10. **Run the preflight** in the runtime shell, then the [checks by hand](#checks-by-hand):
+    ```sh
+    pnpm pilot check --users <A>,<B>
+    ```
+
+## Provider-specific settings
+
+`SELAH_SIGN_IN_PROVIDER` is `google` or `github`. It sets the button, the one provider a token may be of, and the one an invite is for.
+
+| | `google` | `github` |
+| :--- | :--- | :--- |
+| The OAuth client, which the owner makes | A Google Cloud OAuth client for a web application, with its consent screen | A GitHub OAuth app |
+| Its callback (redirect) URL | `https://<ref>.supabase.co/auth/v1/callback` | the same |
+| In Supabase | [Google provider](https://supabase.com/docs/guides/auth/social-login/auth-google) on, with the client's ID and secret | [GitHub provider](https://supabase.com/docs/guides/auth/social-login/auth-github), the same |
+| Check at the vendor | Who may sign in while the consent screen is in testing. Supabase's documentation does not say | That each person's address is verified at GitHub |
+| Tested here | **Never through Supabase** | Against a stand-in for GitHub |
+
+Everything else in the project is the same for both and listed in [social sign-in](social-sign-in.md#configuration). `pnpm pilot auth` fails unless exactly the named provider is on.
+
+**Changing provider after anyone has enrolled is not supported.** Their tokens would be refused, and an invite is refused for an email address a user already has.
+
+## Checks by hand
+
+The scripts sign no one in on a real service. With two real people on the deployed site:
+
+| Check | Expected | Automated locally by |
+| :--- | :--- | :--- |
+| Each accepts their invite, signs out and in again | One account each; `pnpm accounts users` agrees | `e2e/hosted/social.spec.ts` |
+| A third person, with no invite, signs in | Refused; no user in Supabase Auth either (this shows the hook is on) | the same |
+| Open the used invite as someone else | Refused | the same |
+| A writes a draft, then publishes another post | B and a signed-out browser never see the draft, by its address either. The public post is on the front page, its tag page, RSS, Atom and sitemap | `pilot check` (database only) |
+| A unpublishes it, then reload its pages and OG image in the signed-out browser | Gone, with no copy from Vercel's cache. Feed readers may keep their own | not covered on a CDN |
+| One browser: A signs out, B signs in; also with a tab of A's still open | Nothing of A's, drafts included; the stale tab cannot save as B | `social.spec.ts` |
+| Response headers of `/items`, `/api/account` and `/auth/callback` in the browser | `private` or `no-store`; no cache hit from Vercel | `pilot site` (two of them) |
+| Both write at once for a few minutes | No other person's text, no connection errors. **No script here loads a real pool** | `src/db/authorization.test.ts` (one local pool) |
+| `pnpm accounts disable <B>`, then B reloads; enable again | Signed out from the next request | `social.spec.ts` |
+| Vercel's and Supabase's logs afterwards | No token, password or invite code | `social.spec.ts` (app logs) |
+| Pause and resume the project | `pnpm pilot site` passes again with no redeploy | not covered |
+| A shares a draft with B, then revokes | **Pending** the shared-edit decision | |
+| Whose name each public page and feed gives a post | **Pending** the feed decision | |
+
+Stop the pilot if anyone reads or changes something of the other's: disable the users, and take the deployment down.
+
+## Storage and the Free plan
+
+`pnpm pilot storage` adds up `pg_database_size` of each database it may measure, and lists the largest tables of the connected one.
+On the scratch database, seeded once, on 2026-11-29: **14.9 MB** for the pilot's database, 5.9 MB of it verses; 29.3 MB with the cluster's two other databases.
+Seeding a second time rewrites the verses, and it measured 20.6 MB until Postgres reuses the space.
+A real project also has Supabase's own schemas, so measure it after step 5 and compare with its dashboard. Do not run a full import for the pilot.
+
+From Supabase's [pricing](https://supabase.com/pricing) and [database size](https://supabase.com/docs/guides/platform/database-size) pages on 2026-11-29:
+
+- Free includes 500 MB of database per project, 2 active projects, 5 GB of egress, and no backups. A project is paused after a week of inactivity.
+- The database size page says passing 500 MB does not itself make the database read-only. A Free project's disk is a fixed 2 GB, read-only at 95% full. Use over the plan's quota can get requests refused (402).
+
+Vercel's [function](https://vercel.com/docs/functions/limitations) and [environment variable](https://vercel.com/docs/environment-variables) limits are far above what two people need.
+
+## To be validated on real Vercel and Supabase
+
+[Database authorization](authorization.md#not-covered-yet) and [social sign-in](social-sign-in.md#not-covered-yet) list what is untested. Which steps above settle them:
+
+| Open item | Settled by |
+| :--- | :--- |
+| The Data API roles hold nothing; `supabase_admin`'s default privileges | `pilot audit` (what is held now, and the migrator's defaults only); the Data API off in the dashboard |
+| pgvector in `extensions` | Reproduced on the stand-in, fixed by step 4. Confirm with `pilot check` |
+| Whether `postgres` may run steps 3 and 4, and its attributes; the Postgres version | steps 3 and 4. CI covers Postgres 16 and 17 |
+| `verify-full` with Supabase's CA, on the operator's machine | steps 3 and 10 |
+| The same on Vercel | step 7; `pilot site`, whose health check queries the database |
+| `selah_app.<ref>` through the session pooler, and the app's role check behind it | `pilot check` |
+| How many instances' pools of two a Free project takes; cold starts; round trips | Not in the documentation read for this page. Watch during the checks by hand |
+| Whether a failed startup check stops a function | Not covered. Queries are refused either way |
+| The project's JWKS, its version of Auth, only one provider on | `pilot auth`. Passing it is not a sign-in: the checks by hand are |
+| Redirect allowlist, Site URL, manual linking off, the hook | Dashboard, by hand. The checks by hand show the hook |
+| Key rotation, rate limits, refresh across instances | Not covered |
+| WebKit, Firefox and phones | Not covered |

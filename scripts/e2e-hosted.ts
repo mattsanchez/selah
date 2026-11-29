@@ -9,7 +9,6 @@ import postgres from "postgres";
 
 import { createDb } from "../src/db/client";
 import { runMigrations } from "../src/db/migrate";
-import { bibleFixtureStep } from "../src/db/seed/bible";
 import {
   APP_URL,
   DB,
@@ -24,6 +23,7 @@ import {
   AUTH_URL,
   TOKEN_SECONDS,
 } from "./e2e-hosted-config";
+import { seedPilot } from "./pilot-checks";
 
 // A hosted install on this machine, for e2e/hosted/: the ordinary build, over
 // HTTPS, with SELAH_HOSTED=1 and nothing about it relaxed. Around it, in
@@ -103,8 +103,7 @@ async function startDatabase() {
     const { db, client } = createDb(DB.migrator, { max: 1 });
     try {
       await runMigrations(db);
-      await bibleFixtureStep.run(db);
-      await client`insert into site (id, title, handle, default_translation_id) values (1, 'Hosted Selah', 'hosted', 'bsb')`;
+      await seedPilot(db, { title: "Hosted Selah", handle: "hosted" });
     } finally {
       await client.end();
     }
