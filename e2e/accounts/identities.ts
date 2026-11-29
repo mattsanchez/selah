@@ -79,6 +79,13 @@ export const setItemVisibility = async (person: Person, id: string, visibility: 
   }
 };
 
+// A named share, as selah.grant_share() makes one.
+export function shareWith(id: string, owner: Person, recipient: Person): Promise<void> {
+  return withSql(async (sql) => {
+    await sql`insert into item_share (item_id, owner_id, recipient_id) values (${id}, ${owner.id}, ${recipient.id})`;
+  });
+}
+
 // Whose items have this text anywhere in them, as emails.
 export function authorsOf(text: string): Promise<string[]> {
   return withSql(async (sql) => {

@@ -41,7 +41,7 @@ What reads as whom:
 - **`selah_app` itself** may enter any viewer or service: its password is as sensitive as the data. `selah_auth` reads the owner's password hash, `selah_config` the sealed AI keys.
 - **`selah.create_owner`** can be called by `selah_app` while there is no owner; the setup token is checked by the app. Afterwards it does nothing.
 - **`selah.accept_invite`** makes a user for whoever calls it with the code of an open invite and the identity and email address it is for, which the app must have verified. `selah.end_session` signs anyone out whose session id it is given.
-- **Definer functions** (`resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
+- **Definer functions** (`grant_share`, `item_shares`, `revoke_share`, `is_active_user`, `resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
 - **Ask's saved answers and the daily count** are the install's, not a user's, and only the owner reaches them.
 - **The check is made once** per process. A role widened later is noticed at the next start.
 
@@ -50,7 +50,7 @@ What reads as whom:
 | Role | Logs in | What it can do |
 | :--- | :-: | :--- |
 | The migrating role (`selah` on Compose, `postgres` on Supabase) | yes | Everything: migrations, imports, seeding, binding identities. The app refuses to run as it. |
-| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call ten `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
+| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call eleven `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
 | `selah_user` | no | A signed-in user: what the policies below allow, for the user in `selah.user_id`. |
 | `selah_anon` | no | Anyone else: public items, reference text, the site's title. |
 | `selah_auth` | no | Local sign-in: reads the owner's email, password hash and session version (not once disabled); keeps sign-in link tokens. |
@@ -67,13 +67,13 @@ The roles are cluster-wide. The migration creates them only when they are missin
 | Read | Owner | Recipient of a share | Another user | Anonymous | Anonymous with the item's link |
 | :--- | :-: | :-: | :-: | :-: | :-: |
 | A private item, its passages and tags | yes | no | no | no | no |
-| A private item shared with the recipient | yes | **yes** | no | no | no |
+| A private item shared with the recipient | yes | **not yet** | no | no | no |
 | The same item after the share is revoked | yes | no | no | no | no |
 | An unlisted item | yes | no | only with its link | no | **its own key only** |
 | A public item | yes | yes | yes | yes | yes |
 | An item's embedding | yes | no | no | no | no |
 | Share rows | their own | theirs | none | none | none |
-| `user` rows (not the password hash) | self | self | self | none | none |
+| `user` rows (not the password hash; handles too) | self | self | self | none | none |
 | Bible text, commentary, cross references, the site's title | yes | yes | yes | yes | yes |
 | `site.settings` (the sealed AI keys), `user_identity`, invites, ended sessions, sign-in tokens, Ask, boot and embedding jobs | no | no | no | no | no |
 
@@ -87,6 +87,32 @@ How the policies are built:
 - **Shares** are rows in `item_share`, separate from `visibility`. Its policies use only the row's own columns, since a lookup of `item` there would recurse through `item`'s share policy. The foreign key on `(item_id, owner_id)` is what ties `owner_id` to the item's real owner.
 - **Unlisted links**: the visitor's link key (the 12 hex digits of the permalink) is set for the transaction, and the policy matches it against the item's id, so old links keep working without a privileged lookup.
 - **Immutable ownership**: `INSERT` on `item` is table-wide (Drizzle names every column), with the policy pinning `owner_id` to the viewer; `UPDATE` is granted column by column.
+
+## Sharing with named users
+
+**Off.** The database can hold a share, which gives its recipient nothing: no policy lets them read the item (0014 drops 0011's `item_shared`, which gave the live text), no page or action makes one, and no route opens one (`reachable()` in `src/lib/items/public.ts`). When a recipient sees a writer's later edits is the owner's to decide first.
+
+- **Handles.** Each user has one (`user.handle`), unique, which nothing in the app changes: the one chosen at setup or in the invite, or one made up. Never from the email address. A user can read only their own.
+- **Granting** is `selah.grant_share(item, handle)`, for the item's owner. The handle must be exact. The answer is yes or no, and the same "no" for an unknown handle, a disabled user, oneself and someone else's item, so nothing lists users or tells them apart. Someone who can sign in can still find out that a handle they guess exists, by sharing an item of their own with it.
+- **Listing and revoking** (`selah.item_shares`, `selah.revoke_share`) are the item's owner's too, and give handles only. Disabled recipients are listed, so that they can be taken off.
+- **No viewer can insert a share row**, with any id.
+- **Disabled users** get no query at all: `selah.enter_viewer` refuses them, besides their sessions not resolving.
+- **Unpublishing** an item to private does not revoke its shares; they are separate.
+
+Public and unlisted posts have no published copy: an autosave of one is what visitors see next.
+
+## Audit: who public posts are attributed to
+
+From before sharing, and not changed by it. A hosted install's members can publish, and public listings do not ask whose a post is (`listed()` in `src/lib/items/public.ts`). A decision on it is open.
+
+| Where a member's public post is | What it says about its writer |
+| :--- | :--- |
+| `/atom.xml` and the tag and passage Atom feeds | **Wrong:** `<author>` is `site.handle`, the install owner's (`feed()` in `src/lib/public-feed.ts`) |
+| `/rss.xml` and the tag and passage RSS feeds | Names no writer; listed under the site's title, beside the owner's |
+| Front, tag and passage pages, sitemap | Names no writer; listed beside the owner's |
+| Its permalink, metadata and Open Graph image | Names no writer, only the site's title |
+
+Handles of users are shown on none of these, and `site.handle` is nowhere else on the public site.
 
 ## Identity
 
@@ -110,7 +136,7 @@ RLS contains a forgotten `WHERE` or a wrong id. It does not contain arbitrary SQ
 `src/db/authorization.test.ts` runs against a real Postgres, as real roles:
 
 - the allow/deny matrix above (`src/db/testing/matrix.ts`), through the app's own query functions, after migrating from empty as a superuser (Compose) and as a `CREATEROLE BYPASSRLS` role that is not a superuser (Supabase's `postgres`);
-- the same matrix against 18 deliberately weakened copies of the policies and grants, each of which it must catch;
+- the same matrix against 22 deliberately weakened copies of the policies and grants, each of which it must catch;
 - upgrades from migration 0010 with existing writing: every row unchanged, the migrating role still working, as a superuser and as a table owner that cannot bypass RLS;
 - the catalog: forced RLS on every table, the exact table and column privileges, who may call each `selah` function, role attributes and memberships;
 - pooled connections after a commit, a thrown error, a refused query and a leaked `SET`, and 60 concurrent viewers on one pool;

@@ -138,6 +138,13 @@ export const user = pgTable(
     id: uuid().primaryKey().defaultRandom(),
     // Lowercase; see normalizeEmail in src/lib/settings/validate.ts.
     email: text().notNull().unique(),
+    // What another user types, exactly, to share something with them. Stable:
+    // nothing in the app changes it. Made up unless one was chosen (an invite's,
+    // or the site's at setup), and never from the email address.
+    handle: text()
+      .notNull()
+      .unique()
+      .default(sql`'u' || substr(replace(gen_random_uuid()::text, '-', ''), 1, 12)`),
     // An Argon2id hash in PHC format (src/lib/auth/password.ts). Never the
     // password. Null for a user who signs in only through a verified identity
     // (`user_identity`), and so has no password to check.
@@ -155,6 +162,8 @@ export const user = pgTable(
     // At most one owner, enforced by the database: of two setup requests
     // racing each other, the second insert fails.
     uniqueIndex("user_single_owner_idx").on(table.role).where(sql`${table.role} = 'owner'`),
+    // As handleError in src/lib/settings/validate.ts has it.
+    check("user_handle_format", sql`${table.handle} ~ '^[a-z0-9](-?[a-z0-9]){0,29}$' and length(${table.handle}) <= 30`),
   ],
 );
 
@@ -201,6 +210,8 @@ export const invite = pgTable(
     email: text().notNull(),
     // What the new user will be.
     role: userRole().notNull(),
+    // The new user's handle; one is made up when null.
+    handle: text(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
@@ -215,6 +226,7 @@ export const invite = pgTable(
     check("invite_code_hash", sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`),
     check("invite_not_blank", sql`${table.issuer} <> '' and ${table.provider} <> '' and ${table.email} <> ''`),
     check("invite_email_lowercase", sql`${table.email} = lower(${table.email})`),
+    check("invite_handle_format", sql`${table.handle} ~ '^[a-z0-9](-?[a-z0-9]){0,29}$' and length(${table.handle}) <= 30`),
   ],
 );
 
@@ -350,9 +362,9 @@ export const item = pgTable(
 );
 
 // A read-only share of one item with one signed-in user, separate from
-// `visibility`. Revoking deletes the row, and the recipient loses the item on
-// their next query. Only the owner can grant or revoke (row-level policies in
-// drizzle/0011_authorization.sql); `owner_id` is the item's, enforced by the
+// `visibility`. It gives its recipient nothing yet: no policy reads it for
+// `item` (drizzle/0014_sharing.sql). Only the owner can grant or revoke, with
+// selah.grant_share() and selah.revoke_share(); `owner_id` is the item's, enforced by the
 // foreign key on (item_id, owner_id).
 export const itemShare = pgTable(
   "item_share",
