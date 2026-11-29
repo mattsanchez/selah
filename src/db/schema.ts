@@ -3,6 +3,7 @@ import {
   check,
   customType,
   date,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -11,6 +12,7 @@ import {
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
   vector,
@@ -125,9 +127,10 @@ export const crossRef = pgTable(
   (table) => [primaryKey({ columns: [table.fromVerse, table.toStart, table.toEnd] })],
 );
 
-// The MVP has one role. The enum is here so more can be added without
-// changing how the owner is found.
-export const userRole = pgEnum("user_role", ["owner"]);
+// "owner": the install's one writer (at most one; see user_single_owner_idx).
+// "member": another signed-in writer of a multi-user install. Nothing creates
+// members yet; see docs/authorization.md.
+export const userRole = pgEnum("user_role", ["owner", "member"]);
 
 export const user = pgTable(
   "user",
@@ -135,18 +138,46 @@ export const user = pgTable(
     id: uuid().primaryKey().defaultRandom(),
     // Lowercase; see normalizeEmail in src/lib/settings/validate.ts.
     email: text().notNull().unique(),
-    // An Argon2id hash in PHC format (src/lib/auth/password.ts). Never the password.
-    passwordHash: text("password_hash").notNull(),
+    // An Argon2id hash in PHC format (src/lib/auth/password.ts). Never the
+    // password. Null for a user who signs in only through a verified identity
+    // (`user_identity`), and so has no password to check.
+    passwordHash: text("password_hash"),
     role: userRole().notNull().default("owner"),
     // A session is valid only while it carries this number; raising it signs
     // out every session (done when the password is reset).
     sessionVersion: integer("session_version").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    // Set to turn the user away: selah.resolve_identity() no longer maps any
+    // of their identities to them, on the next request, whatever their token.
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
   },
   (table) => [
     // At most one owner, enforced by the database: of two setup requests
     // racing each other, the second insert fails.
     uniqueIndex("user_single_owner_idx").on(table.role).where(sql`${table.role} = 'owner'`),
+  ],
+);
+
+// Which verified sign-in identity is which user: the provider (e.g.
+// "supabase") and the subject it vouches for (its token's `sub`). Written only
+// by the migrating role, on an explicit binding: never found or created by
+// matching an email address. The app's login role reads it only through
+// selah.resolve_identity(); see docs/authorization.md.
+export const userIdentity = pgTable(
+  "user_identity",
+  {
+    provider: text().notNull(),
+    subject: text().notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.provider, table.subject] }),
+    // One identity per provider per user.
+    uniqueIndex("user_identity_provider_user_idx").on(table.provider, table.userId),
+    check("user_identity_not_blank", sql`${table.provider} <> '' and ${table.subject} <> ''`),
   ],
 );
 
@@ -255,12 +286,43 @@ export const item = pgTable(
     index("item_owner_kind_created_idx").on(table.ownerId, table.kind, table.createdAt.desc()),
     index("item_search_idx").using("gin", table.search),
     check("item_highlight_has_color", sql`${table.kind} <> 'highlight' or ${table.color} is not null`),
+    // What item_share's foreign key points at, so a share names the item's
+    // real owner.
+    unique("item_id_owner_key").on(table.id, table.ownerId),
     // A draft is private, and what is not private has the date it was
     // published: the public site can trust either column.
     check(
       "item_published_unless_private",
       sql`(${table.visibility} = 'private') = (${table.publishedAt} is null)`,
     ),
+  ],
+);
+
+// A read-only share of one item with one signed-in user, separate from
+// `visibility`. Revoking deletes the row, and the recipient loses the item on
+// their next query. Only the owner can grant or revoke (row-level policies in
+// drizzle/0011_authorization.sql); `owner_id` is the item's, enforced by the
+// foreign key on (item_id, owner_id).
+export const itemShare = pgTable(
+  "item_share",
+  {
+    itemId: uuid("item_id").notNull(),
+    ownerId: uuid("owner_id").notNull(),
+    recipientId: uuid("recipient_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.itemId, table.recipientId] }),
+    foreignKey({
+      name: "item_share_item_owner_fk",
+      columns: [table.itemId, table.ownerId],
+      foreignColumns: [item.id, item.ownerId],
+    }).onDelete("cascade"),
+    check("item_share_not_self", sql`${table.recipientId} <> ${table.ownerId}`),
+    // What is shared with a user.
+    index("item_share_recipient_idx").on(table.recipientId),
   ],
 );
 
