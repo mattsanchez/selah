@@ -93,3 +93,25 @@ jobs:
           name: playwright-report
           path: playwright-report/
           if-no-files-found: ignore
+
+  # Invite-only social sign-in on a hosted install, with Supabase's own Auth
+  # server in a container and a made-up GitHub: scripts/e2e-hosted.ts.
+  hosted:
+    name: Hosted sign-in
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm e2e:hosted
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: playwright-report-hosted
+          path: playwright-report/
+          if-no-files-found: ignore

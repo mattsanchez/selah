@@ -128,8 +128,8 @@ export const crossRef = pgTable(
 );
 
 // "owner": the install's one writer (at most one; see user_single_owner_idx).
-// "member": another signed-in writer of a multi-user install. Nothing creates
-// members yet; see docs/authorization.md.
+// "member": another signed-in writer, made by accepting an invite on a hosted
+// install; see docs/social-sign-in.md.
 export const userRole = pgEnum("user_role", ["owner", "member"]);
 
 export const user = pgTable(
@@ -158,11 +158,12 @@ export const user = pgTable(
   ],
 );
 
-// Which verified sign-in identity is which user: the provider (e.g.
-// "supabase") and the subject it vouches for (its token's `sub`). Written only
-// by the migrating role, on an explicit binding: never found or created by
-// matching an email address. The app's login role reads it only through
-// selah.resolve_identity(); see docs/authorization.md.
+// Which verified sign-in identity is which user: who vouches for it (its
+// token's exact issuer) and the subject they vouch for (its `sub`). Written by
+// selah.accept_invite(), always for a new user, and by the migrating role:
+// never found or created by matching an email address. The app's login role
+// reads it only through selah.resolve_identity() and selah.resolve_session();
+// see docs/authorization.md.
 export const userIdentity = pgTable(
   "user_identity",
   {
@@ -179,6 +180,56 @@ export const userIdentity = pgTable(
     uniqueIndex("user_identity_provider_user_idx").on(table.provider, table.userId),
     check("user_identity_not_blank", sql`${table.provider} <> '' and ${table.subject} <> ''`),
   ],
+);
+
+// An operator's invitation to one person to have an account: it works once,
+// until it expires, for the one sign-in account that the named provider says
+// has that email address. Accepting it makes a new user and nothing else; it
+// never finds one. Written by the migrating role, accepted by
+// selah.accept_invite(), read by no one else; see docs/social-sign-in.md.
+export const invite = pgTable(
+  "invite",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    // SHA-256 of the code in the link, as hex. Never the code.
+    codeHash: text("code_hash").notNull().unique(),
+    // Whose identities may accept it: the exact token issuer, and the social
+    // provider the person signs in with there ("google", "github").
+    issuer: text().notNull(),
+    provider: text().notNull(),
+    // Lowercase; see normalizeEmail in src/lib/settings/validate.ts.
+    email: text().notNull(),
+    // What the new user will be.
+    role: userRole().notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedBy: uuid("accepted_by").references(() => user.id, { onDelete: "set null" }),
+  },
+  (table) => [
+    // One invite at a time that could still be accepted.
+    uniqueIndex("invite_open_idx")
+      .on(table.issuer, table.provider, table.email)
+      .where(sql`${table.acceptedAt} is null and ${table.revokedAt} is null`),
+    check("invite_code_hash", sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`),
+    check("invite_not_blank", sql`${table.issuer} <> '' and ${table.provider} <> '' and ${table.email} <> ''`),
+    check("invite_email_lowercase", sql`${table.email} = lower(${table.email})`),
+  ],
+);
+
+// Sign-in sessions that were signed out of: a session's id, as its issuer's
+// tokens carry it. A token of one is good until it expires to anyone who only
+// checks its signature; selah.resolve_session() turns it away at once. Written
+// by selah.end_session(), read by no viewer.
+export const endedSession = pgTable(
+  "ended_session",
+  {
+    issuer: text().notNull(),
+    sessionId: uuid("session_id").notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.issuer, table.sessionId] })],
 );
 
 // One row, id 1: the install's settings.

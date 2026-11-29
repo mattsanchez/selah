@@ -31,7 +31,8 @@ export default defineConfig({
     { name: "owner-session", testMatch: /owner\.setup\.ts$/, use: chrome },
     {
       name: "chromium",
-      testIgnore: /(fresh-install|accounts)\//,
+      // hosted/ has a configuration of its own: playwright.hosted.config.ts.
+      testIgnore: /(fresh-install|accounts|hosted)\//,
       dependencies: ["owner-session"],
       use: chrome,
     },

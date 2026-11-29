@@ -64,4 +64,6 @@ Nothing is kept between requests on the server: no Next.js data cache is used, a
 
 ## Tests
 
-`e2e/accounts/` is two people on one browser. The second does not exist in any install, and nothing in the app can sign one in yet: `scripts/e2e-accounts.ts` makes a database of its own with one, changes that database's `selah.resolve_local_session` to take them, and serves the ordinary build against it on `E2E_PORT` + 2. The tests make the session cookies themselves, with the secret that server is given.
+`e2e/accounts/` is two people on one browser. A local install has only one, so `scripts/e2e-accounts.ts` makes a database of its own with one, changes that database's `selah.resolve_local_session` to take them, and serves the ordinary build against it on `E2E_PORT` + 2. The tests make the session cookies themselves, with the secret that server is given.
+
+`e2e/hosted/` is two people who really sign in, in and out, on one browser of a [hosted install](social-sign-in.md).

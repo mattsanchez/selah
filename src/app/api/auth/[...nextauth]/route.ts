@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { handlers } from "@/auth";
-import { publicUrl } from "@/lib/env";
+import { hosted, publicUrl } from "@/lib/env";
 
 // Auth.js works out where it lives from the request's URL, which inside a
 // container is whatever the server was told to listen on. When the site has a
@@ -17,5 +17,9 @@ function atPublicAddress(request: NextRequest): NextRequest {
   return new Request(new URL(pathname + search, origin), request) as NextRequest;
 }
 
-export const GET = (request: NextRequest) => handlers.GET(atPublicAddress(request));
-export const POST = (request: NextRequest) => handlers.POST(atPublicAddress(request));
+// Local sign-in's, and no hosted install's: see hosted().
+const local = (handler: (request: NextRequest) => Promise<Response>) => (request: NextRequest) =>
+  hosted() ? new Response("Not found", { status: 404 }) : handler(atPublicAddress(request));
+
+export const GET = local(handlers.GET);
+export const POST = local(handlers.POST);

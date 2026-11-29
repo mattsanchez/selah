@@ -2,14 +2,33 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { loginDb } from "@/db/app";
 import { hosted } from "@/lib/env";
+import { refreshedCookies } from "@/lib/identity/session";
 import { ownerExists } from "@/lib/owner";
 
+// Responses that a shared cache may keep, or that are no one's: no session is
+// refreshed for these, as its cookies would be kept with them.
+const SHARED = /(\/og\.png|\.xml|\.txt)$|^\/(api\/(health|auth)|auth)(\/|$)/;
+
+// A page cannot set cookies, so a session is refreshed on the way to it, for
+// the page and for the browser. This decides nothing about who may see what.
+async function refreshSession(request: NextRequest) {
+  if (SHARED.test(request.nextUrl.pathname)) return NextResponse.next();
+  const cookies = await refreshedCookies(request).catch(() => []);
+  for (const { name, value } of cookies) {
+    if (value) request.cookies.set(name, value);
+    else request.cookies.delete(name);
+  }
+  const response = NextResponse.next({ request });
+  for (const { name, value, options } of cookies) response.cookies.set(name, value, options);
+  return response;
+}
+
 // Until the owner account exists, every page leads to the setup screen.
-// This is the only thing the proxy does: who may see what once the site is
-// set up is decided by requireOwner (src/lib/auth/owner.ts), route by route.
+// Hosted there is none, and sessions are refreshed instead. This is all the
+// proxy does: who may see what is decided by requireOwner
+// (src/lib/auth/owner.ts), route by route.
 export async function proxy(request: NextRequest) {
-  // A hosted install's owner is made by an operator; there is nothing to set up.
-  if (hosted()) return NextResponse.next();
+  if (hosted()) return refreshSession(request);
   const { pathname } = request.nextUrl;
   if (pathname === "/setup" || pathname === "/api/health") return NextResponse.next();
 

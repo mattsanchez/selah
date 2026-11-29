@@ -9,6 +9,7 @@ import {
   hostedProblems,
   magicLinkEnabled,
   publicUrl,
+  socialSignIn,
 } from "./env";
 
 describe("databaseUrl", () => {
@@ -73,6 +74,65 @@ describe("hostedProblems", () => {
       expect(problems).toHaveLength(1);
       expect(problems[0]).toContain(key);
     }
+  });
+});
+
+describe("socialSignIn", () => {
+  const good = {
+    SELAH_HOSTED: "1",
+    SELAH_URL: "https://selah.example/",
+    SELAH_SUPABASE_URL: "https://ref.supabase.co",
+    SELAH_SUPABASE_PUBLISHABLE_KEY: "sb_publishable_x",
+    SELAH_SIGN_IN_PROVIDER: "github",
+  };
+  const jwt = (role: string) => `eyJ.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.x`;
+  const problems = (env: Record<string, string>) =>
+    hostedProblems({
+      SELAH_SECRET: "x",
+      AI_PROVIDER: "none",
+      SELAH_APP_DATABASE_URL: "postgres://selah_app:p@db/postgres?sslmode=verify-full",
+      ...env,
+    });
+
+  it("is fixed by the server's configuration, its callback included", () => {
+    expect(problems(good)).toEqual([]);
+    expect(socialSignIn(good)).toEqual({
+      supabaseUrl: "https://ref.supabase.co",
+      issuer: "https://ref.supabase.co/auth/v1",
+      publishableKey: "sb_publishable_x",
+      provider: "github",
+      callbackUrl: "https://selah.example/auth/callback",
+    });
+    expect(socialSignIn({ ...good, SELAH_SIGN_IN_PROVIDER: "google" })?.provider).toBe("google");
+  });
+
+  it("is no local install's, and no hosted one's that did not set it up", () => {
+    expect(socialSignIn({ ...good, SELAH_HOSTED: "" })).toBeUndefined();
+    expect(socialSignIn({ SELAH_HOSTED: "1", SELAH_URL: "https://selah.example" })).toBeUndefined();
+    expect(problems({ SELAH_URL: "https://selah.example" })).toEqual([]);
+  });
+
+  it.each([
+    ["SELAH_SIGN_IN_PROVIDER", ""],
+    ["SELAH_SIGN_IN_PROVIDER", "google,github"],
+    ["SELAH_SIGN_IN_PROVIDER", "email"],
+    ["SELAH_SIGN_IN_PROVIDER", "toString"],
+    ["SELAH_SUPABASE_URL", "http://ref.supabase.co"],
+    ["SELAH_SUPABASE_URL", "https://ref.supabase.co/auth/v1"],
+    ["SELAH_SUPABASE_URL", "https://user@ref.supabase.co"],
+    ["SELAH_SUPABASE_URL", ""],
+    ["SELAH_SUPABASE_PUBLISHABLE_KEY", ""],
+    ["SELAH_SUPABASE_PUBLISHABLE_KEY", "sb_secret_x"],
+    ["SELAH_SUPABASE_PUBLISHABLE_KEY", jwt("service_role")],
+    ["SELAH_SUPABASE_PUBLISHABLE_KEY", "eyJ.junk"],
+  ])("is refused, at startup too, with %s=%j", (key, value) => {
+    const env = { ...good, [key]: value };
+    expect(socialSignIn(env)).toBeUndefined();
+    expect(problems(env).join()).toContain(key);
+  });
+
+  it("takes the older kind of publishable key", () => {
+    expect(problems({ ...good, SELAH_SUPABASE_PUBLISHABLE_KEY: jwt("anon") })).toEqual([]);
   });
 });
 

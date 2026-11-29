@@ -273,8 +273,11 @@ test("with email configured, the owner signs in by a link that works once", asyn
   await expect(page).toHaveURL("/settings");
   await expect(ownerBar(page)).toContainText(OWNER.email);
 
-  // Used once: the same link no longer signs anyone in.
+  // Used once: the same link no longer signs anyone in. Signing out loads the
+  // document again, which would cut short a navigation begun before it.
+  const reloaded = page.waitForEvent("load");
   await ownerBar(page).getByRole("button", { name: "Sign out" }).click();
+  await reloaded;
   await expect(ownerBar(page)).toHaveCount(0);
   await page.goto(link);
   await expect(page.getByRole("alert").filter({ hasText: "link" })).toContainText(

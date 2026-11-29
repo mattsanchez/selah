@@ -7,7 +7,7 @@ import { AI_KEY_NAMES, withAiKeys, type AiKeyName } from "@/lib/ai/keys";
 import { loadAiProvider } from "@/lib/ai/load";
 import { failureMessage } from "@/lib/ask/ask";
 import { clearAnswers } from "@/lib/ask/store";
-import { requireOwner } from "@/lib/auth/owner";
+import { requireInstallOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { runEmbeddingJob } from "@/lib/embeddings/job";
 import { parseDailyCap, validateSite, type Errors, type SiteField } from "@/lib/settings/validate";
@@ -25,7 +25,7 @@ export async function saveSettingsAction(
   _: SettingsState,
   form: FormData,
 ): Promise<SettingsState> {
-  const owner = await requireOwner("/settings");
+  const owner = await requireInstallOwner("/settings");
 
   const text = (name: string) => {
     const value = form.get(name);
@@ -83,7 +83,7 @@ export async function saveSettingsAction(
 // on in this server after the answer; the page follows it in `embedding_job`.
 // Answers once the run has its row, so the page comes back showing it.
 export async function startEmbeddingAction(): Promise<void> {
-  const owner = await requireOwner("/settings");
+  const owner = await requireInstallOwner("/settings");
   const provider = await loadAiProvider();
   if (!provider.embeddingModel) return;
   const site = await getSite();
@@ -102,7 +102,7 @@ export async function startEmbeddingAction(): Promise<void> {
 export type AskCapState = { error?: string; saved?: boolean };
 
 export async function saveAskCapAction(_: AskCapState, form: FormData): Promise<AskCapState> {
-  const owner = await requireOwner("/settings");
+  const owner = await requireInstallOwner("/settings");
   const value = form.get("dailyCap");
   const parsed = parseDailyCap(typeof value === "string" ? value : "");
   if ("error" in parsed) return parsed;
@@ -119,7 +119,7 @@ export async function saveAskCapAction(_: AskCapState, form: FormData): Promise<
 }
 
 export async function clearAskAnswersAction(): Promise<void> {
-  const owner = await requireOwner("/settings");
+  const owner = await requireInstallOwner("/settings");
   await clearAnswers(adminDb(owner));
   revalidatePath("/settings");
 }
@@ -130,7 +130,7 @@ export type KeyTestState = { ok?: boolean; message?: string };
 // everything else a question asks of the API. Says what happened and nothing
 // about the key.
 export async function testAnthropicKeyAction(): Promise<KeyTestState> {
-  await requireOwner("/settings");
+  await requireInstallOwner("/settings");
   const provider = await loadAiProvider();
   if (!provider.answerModel) return { ok: false, message: "There is no Anthropic key to test." };
   try {

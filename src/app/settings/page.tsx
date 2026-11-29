@@ -8,7 +8,7 @@ import { adminDb, configDb, jobDb, publicDb } from "@/db/app";
 import { AI_KEY_NAMES, AI_KEYS, getAiKeySources } from "@/lib/ai/keys";
 import { loadAiProvider } from "@/lib/ai/load";
 import { countAnswers, dailyCap, questionsUsed } from "@/lib/ask/store";
-import { requireOwner } from "@/lib/auth/owner";
+import { requireInstallOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { getEmbeddingStatus } from "@/lib/embeddings/job";
 import { getFirstBootStatus } from "@/lib/first-boot/store";
@@ -22,7 +22,7 @@ export const metadata: Metadata = { title: "Settings", robots: { index: false } 
 
 // The owner's settings: what setup asked for, changeable later.
 export default async function SettingsPage() {
-  const owner = await requireOwner("/settings");
+  const owner = await requireInstallOwner("/settings");
   const site = await getSite();
   if (!site) redirect("/setup");
 

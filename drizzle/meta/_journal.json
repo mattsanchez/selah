@@ -92,6 +92,13 @@
       "when": 1795986363823,
       "tag": "0012_enforce_viewers",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1795990129827,
+      "tag": "0013_social_sign_in",
+      "breakpoints": true
     }
   ]
 }

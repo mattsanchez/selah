@@ -26,10 +26,79 @@ export function appDatabaseUrl(env: Env = process.env): string {
 
 // A hosted install (SELAH_HOSTED=1) is served from somewhere that holds no
 // data directory and must never hold the migrating role's credentials. Its
-// owner is made by an operator, so there is no setup screen, and passwords
-// and emailed links, whose limits are kept in one process's memory, are off.
+// accounts are made by invite (socialSignIn), so there is no setup screen, and
+// passwords and emailed links, whose limits are kept in one process's memory,
+// are off.
 export function hosted(env: Env = process.env): boolean {
   return env.SELAH_HOSTED?.trim() === "1";
+}
+
+// The social providers a hosted install can be set to. Which one is the
+// operator's to name (SELAH_SIGN_IN_PROVIDER): there is no default, and never
+// more than one, since Supabase joins identities of several providers into one
+// account when they share an email address.
+const SIGN_IN_PROVIDERS = { google: "Google", github: "GitHub" } as const;
+export type SignInProvider = keyof typeof SIGN_IN_PROVIDERS;
+
+export const signInProviderName = (provider: SignInProvider): string => SIGN_IN_PROVIDERS[provider];
+
+export type SocialSignIn = {
+  // The Supabase project, e.g. https://<ref>.supabase.co, and the exact issuer of its tokens.
+  supabaseUrl: string;
+  issuer: string;
+  // Names the project to Supabase's gateway. Not a secret, and not sent to browsers.
+  publishableKey: string;
+  provider: SignInProvider;
+  // Where Supabase sends the browser back to: fixed, and never from a request.
+  callbackUrl: string;
+};
+
+const SOCIAL_KEYS = ["SELAH_SUPABASE_URL", "SELAH_SUPABASE_PUBLISHABLE_KEY", "SELAH_SIGN_IN_PROVIDER"] as const;
+
+// A key that bypasses the project's own rules: never the app's to hold.
+function isSecretKey(key: string): boolean {
+  if (!key.startsWith("eyJ")) return !key.startsWith("sb_publishable_");
+  try {
+    return JSON.parse(Buffer.from(key.split(".")[1] ?? "", "base64url").toString()).role !== "anon";
+  } catch {
+    return true;
+  }
+}
+
+function socialProblems(env: Env): string[] {
+  const [url, key, provider] = SOCIAL_KEYS.map((name) => env[name]?.trim());
+  if (!url && !key && !provider) return [];
+  const problems: string[] = [];
+  let parsed: URL | undefined;
+  try {
+    parsed = new URL(url ?? "");
+  } catch {
+    // Reported below.
+  }
+  if (parsed?.protocol !== "https:" || parsed.username || parsed.password || parsed.origin !== url?.replace(/\/$/, "")) {
+    problems.push("SELAH_SUPABASE_URL must be the Supabase project's https:// address and nothing more");
+  }
+  if (!key || isSecretKey(key)) problems.push("SELAH_SUPABASE_PUBLISHABLE_KEY must be the project's publishable key");
+  if (!provider || !Object.hasOwn(SIGN_IN_PROVIDERS, provider)) {
+    problems.push(`SELAH_SIGN_IN_PROVIDER must be one of ${Object.keys(SIGN_IN_PROVIDERS).join(", ")}`);
+  }
+  return problems;
+}
+
+// Social sign-in, which is a hosted install's only way in and no other
+// install's: undefined when not hosted, or when none is set up.
+export function socialSignIn(env: Env = process.env): SocialSignIn | undefined {
+  if (!hosted(env) || !env.SELAH_SUPABASE_URL?.trim() || socialProblems(env).length > 0) return undefined;
+  const origin = publicUrl(env);
+  if (!origin?.startsWith("https://")) return undefined;
+  const supabaseUrl = new URL(env.SELAH_SUPABASE_URL.trim()).origin;
+  return {
+    supabaseUrl,
+    issuer: `${supabaseUrl}/auth/v1`,
+    publishableKey: env.SELAH_SUPABASE_PUBLISHABLE_KEY!.trim(),
+    provider: env.SELAH_SIGN_IN_PROVIDER!.trim() as SignInProvider,
+    callbackUrl: `${origin}/auth/callback`,
+  };
 }
 
 // What keeps this environment from being served hosted.
@@ -39,6 +108,7 @@ export function hostedProblems(env: Env = process.env): string[] {
   if (!env.SELAH_URL?.trim().startsWith("https://")) problems.push("SELAH_URL must be the site's https:// address");
   if (env.AI_PROVIDER?.trim().toLowerCase() !== "none") problems.push("AI_PROVIDER must be none");
   if (env.DATABASE_URL?.trim()) problems.push("DATABASE_URL, the migrating role's login, must not be set");
+  problems.push(...socialProblems(env));
   const url = env.SELAH_APP_DATABASE_URL?.trim();
   if (!url) problems.push("SELAH_APP_DATABASE_URL must be set");
   else {
