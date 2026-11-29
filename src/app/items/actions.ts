@@ -4,7 +4,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { ownerDb } from "@/db/app";
-import { requireOwner } from "@/lib/auth/owner";
+import { OTHER_ACCOUNT } from "@/lib/account";
+import { getOwner, requireOwner, type Owner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { scheduleItemEmbedding } from "@/lib/embeddings/items";
 import { editItemPath, itemsPath } from "@/lib/items-url";
@@ -29,8 +30,10 @@ import { findUncredited, type UncreditedMatch } from "@/lib/items/uncredited";
 import type { Errors } from "@/lib/settings/validate";
 
 // Writing reflections and notes, and sharing items of every kind. Each action
-// starts with requireOwner(): the forms are only rendered for the owner, but
-// an action can be called by anyone who can reach the site.
+// starts with requireOwner() (or, for the editor's saves, savingAs()): the
+// forms are only rendered for the owner, but an action can be called by anyone
+// who can reach the site. What makes something new also checks whose page it
+// came from, as there is no item yet whose owner the database would check.
 
 const text = (form: FormData, name: string) => {
   const value = form.get(name);
@@ -49,6 +52,8 @@ function revalidateItems(): void {
 // their passage card.
 export async function createReflectionAction(form: FormData): Promise<void> {
   const owner = await requireOwner();
+  // From a page another account opened: nothing is made of what they selected.
+  if (text(form, "as") !== owner.id) redirect("/");
   const db = ownerDb(owner);
   const translations = await listTranslations(db);
 
@@ -77,7 +82,20 @@ const isToken = (value: unknown): value is string => typeof value === "string" &
 const MAX_AFTER = 32;
 const TOO_MANY_PASSAGES = `A reflection can embed up to ${MAX_ITEM_PASSAGES} separate passages.`;
 
+// Saving is refused when the session is not the account's the editor was
+// opened by (src/lib/account.ts), and not answered with a redirect to sign
+// in: the page keeps the text, and reloads itself.
+type Refused = { ok: false; otherAccount: true; formError: string; conflict?: undefined; errors?: undefined };
+const REFUSED: Refused = { ok: false, otherAccount: true, formError: OTHER_ACCOUNT };
+
+async function savingAs(as: unknown): Promise<Owner | undefined> {
+  const owner = await getOwner();
+  return owner && owner.id === as ? owner : undefined;
+}
+
 export type DraftInput = {
+  // The account the editor was opened by.
+  as: string;
   kind: "reflection" | "note";
   title: string;
   markdown: string;
@@ -92,14 +110,16 @@ export type DraftInput = {
 
 export type CreateResult =
   | { ok: true; id: string; savedAt: string }
-  | { ok: false; errors?: Errors<ContentField>; formError?: string };
+  | Refused
+  | { ok: false; otherAccount?: undefined; errors?: Errors<ContentField>; formError?: string };
 
 // What the editor's autosave calls the first time it saves a new post
 // (/write): makes it, private, as a reflection with the passages of its cards
 // or a note on the verses it was written on. Saves after that go to
 // saveItemAction.
 export async function createDraftAction(input: DraftInput): Promise<CreateResult> {
-  const owner = await requireOwner();
+  const owner = await savingAs(input?.as);
+  if (!owner) return REFUSED;
   const { kind, title, markdown, tags, v = "", translationId = "", token } = input ?? {};
   if (
     (kind !== "reflection" && kind !== "note") ||
@@ -136,8 +156,9 @@ export type SaveResult =
   | { ok: true; savedAt: string }
   // The text was saved from somewhere else since the save this one builds
   // on (`token` is that save's): nothing was written.
-  | { ok: false; conflict: true; token: string | null; formError: string; errors?: undefined }
-  | { ok: false; conflict?: undefined; errors?: Errors<ContentField>; formError?: string };
+  | { ok: false; conflict: true; token: string | null; formError: string; errors?: undefined; otherAccount?: undefined }
+  | Refused
+  | { ok: false; conflict?: undefined; otherAccount?: undefined; errors?: Errors<ContentField>; formError?: string };
 
 
 // What the editor's autosave calls: saves a reflection's title, Markdown and
@@ -148,6 +169,8 @@ export type SaveResult =
 // `item.save_token`): it is refused, as a conflict, when the item's text is
 // from any other. Without them it is saved whatever is there.
 export async function saveItemAction(input: {
+  // The account the editor was opened by.
+  as: string;
   id: string;
   title: string;
   markdown: string;
@@ -155,7 +178,8 @@ export async function saveItemAction(input: {
   token?: string;
   after?: (string | null)[];
 }): Promise<SaveResult> {
-  const owner = await requireOwner();
+  const owner = await savingAs(input?.as);
+  if (!owner) return REFUSED;
   const { id, title, markdown, tags, token, after } = input ?? {};
   if ([id, title, markdown, tags].some((value) => typeof value !== "string") || !UUID.test(id)) {
     return { ok: false, formError: GONE };

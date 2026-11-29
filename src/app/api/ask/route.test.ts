@@ -31,7 +31,7 @@ const OWNER = { id: "owner", email: "o@example.org" };
 const off = { name: "none", answerModel: null };
 
 const post = (body: unknown, headers: Record<string, string> = {}) =>
-  new NextRequest("http://localhost/api/ask", { method: "POST", body: JSON.stringify(body), headers });
+  new NextRequest("http://localhost/api/ask", { method: "POST", body: JSON.stringify(body), headers: { "x-selah-account": OWNER.id, ...headers } });
 const asked = { reference: "John 3:16", translation: "bsb", question: "Why?" };
 const get = (path: string) => new NextRequest(`http://localhost/api/ask/${path}?ref=John+3:16&t=bsb`);
 
@@ -71,7 +71,16 @@ describe("POST /api/ask", () => {
     expect((await POST(post({ ...asked, question: "  " }))).status).toBe(400);
     expect((await POST(post({ ...asked, question: "x".repeat(501) }))).status).toBe(400);
     expect((await POST(post({ ...asked, reference: "Not A Book 9" }))).status).toBe(400);
-    expect((await POST(new NextRequest("http://localhost/api/ask", { method: "POST", body: "not json" }))).status).toBe(400);
+    expect((await POST(new NextRequest("http://localhost/api/ask", { method: "POST", body: "not json", headers: { "x-selah-account": OWNER.id } }))).status).toBe(400);
+  });
+
+  it("asks nothing for a page another account opened", async () => {
+    for (const account of ["someone-else", ""]) {
+      const response = await POST(post(asked, { "x-selah-account": account }));
+      expect(response.status).toBe(409);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+    }
+    expect(mocks.preflight).not.toHaveBeenCalled();
   });
 
   it("says so at the cap, from the owner's setting", async () => {

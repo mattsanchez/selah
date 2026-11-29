@@ -84,6 +84,12 @@ export async function ownerExists(db: Db): Promise<boolean> {
   return rows[0].exists;
 }
 
+// Whether this user is the install's owner (and not disabled).
+export async function isInstallOwner(db: Db, userId: string): Promise<boolean> {
+  const rows = await db.execute<{ active: boolean }>(sql`select selah.is_active_owner(${userId}::uuid) as active`);
+  return rows[0].active;
+}
+
 export function ownerStore(db: Db): OwnerStore {
   return {
     ownerExists: () => ownerExists(db),

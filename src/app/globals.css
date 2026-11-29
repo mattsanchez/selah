@@ -492,3 +492,11 @@
 .site .feed-item[data-highlight] .passage-card .passage-text {
   @apply text-[1.1875rem] leading-[1.7] sm:text-[1.375rem] sm:leading-[1.75];
 }
+
+/* While a page of another account is covered (account-guard.tsx). */
+html[data-account-cover] body > :not(.account-cover) {
+  display: none !important;
+}
+.account-cover {
+  @apply fixed inset-0 z-100 flex items-center justify-center bg-stone-50 p-6 font-sans text-stone-900 dark:bg-stone-950 dark:text-stone-100;
+}

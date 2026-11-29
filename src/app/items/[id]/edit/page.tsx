@@ -25,6 +25,6 @@ export default async function EditItemPage({ params }: Props) {
   const item = await getItem(db, { ownerId: owner.id, id });
   if (!item || item.kind === "highlight") notFound();
 
-  // Keyed by the item: another item's editor starts afresh.
-  return <PostEditor key={item.id} {...await editorProps(db, { item, kind: item.kind })} />;
+  // Keyed by the account and the item: another's editor starts afresh.
+  return <PostEditor key={`${owner.id}:${item.id}`} {...await editorProps(db, { owner, item, kind: item.kind })} />;
 }

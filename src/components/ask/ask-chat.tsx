@@ -2,7 +2,9 @@
 
 import { createContext, useContext, useEffect, useRef, useState, type FormEvent } from "react";
 
+import { askKey, checkAccount } from "@/components/account/account-state";
 import { Attribution } from "@/components/passage/passage";
+import { ACCOUNT_HEADER } from "@/lib/account";
 import type { AskEvent } from "@/lib/ask/ask";
 import { applyEvent, answerText, emptyAnswer, type Answer, type AnswerSegment, type SectionId } from "@/lib/ask/answer";
 import type { AskSources } from "@/lib/ask/context";
@@ -11,7 +13,7 @@ import { quoteCredit, type QuotedWords, type SourceQuote } from "@/lib/ask/quote
 import { CROSS_REFERENCES } from "@/lib/study/sources";
 
 // A short conversation about one passage. It lives in this browser tab, per
-// passage and translation (sessionStorage): the server keeps nothing of it
+// account, passage and translation (sessionStorage): the server keeps nothing of it
 // but the saved answers. In the editor `onInsertPassage` and `onInsertQuote`
 // put a cited passage or a quote in the post, each on its own click; an
 // answer's own words have no way in.
@@ -32,6 +34,8 @@ type TurnView = {
 };
 
 type AskChatProps = {
+  // The account the page was rendered for: whose conversation this is.
+  userId: string;
   // "John 3:16-21", as formatReference() writes it.
   reference: string;
   // A translation's id.
@@ -285,8 +289,8 @@ function TurnBlock({ turn, onAgain, onInsertPassage, onInsertQuote }: TurnProps)
   );
 }
 
-export function AskChat({ reference, translation, onInsertPassage, onInsertQuote }: AskChatProps) {
-  const key = `selah-ask:${translation}:${reference}`;
+export function AskChat({ userId, reference, translation, onInsertPassage, onInsertQuote }: AskChatProps) {
+  const key = askKey(userId, translation, reference);
   const [turns, setTurns] = useState<TurnView[]>([]);
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -348,11 +352,12 @@ export function AskChat({ reference, translation, onInsertPassage, onInsertQuote
     try {
       const response = await fetch("/api/ask", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", [ACCOUNT_HEADER]: userId },
         body: JSON.stringify({ reference, translation, question: asked, history, fresh }),
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
+        if (response.status === 401 || response.status === 409) checkAccount();
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         // Nothing was asked: the question goes back in the box.
         setTurns(before);
@@ -419,6 +424,7 @@ export function AskChat({ reference, translation, onInsertPassage, onInsertQuote
               if (event.key === "Enter" && !event.shiftKey) submit(event);
             }}
             rows={2}
+            autoComplete="off"
             maxLength={MAX_QUESTION_LENGTH}
             aria-label="Your question"
             placeholder={turns.length > 0 ? "Ask a follow-up" : "What would you like to know about this passage?"}

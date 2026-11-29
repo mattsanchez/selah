@@ -8,6 +8,7 @@ import { bibleFixtureStep } from "../src/db/seed/bible";
 import { databaseUrl } from "../src/lib/env";
 import { appEnvironment, appUrl, prepareDatabase } from "./app-login";
 import { loadEnv } from "./load-env";
+import { waitForBuild } from "./wait-for-build";
 
 // Journey 1 (install and set up) needs what the other journeys must not
 // have: a database with no owner. It gets its own database and its own app
@@ -55,23 +56,6 @@ async function reset(): Promise<void> {
   // A new install has no secret, no setup token and no sent email either.
   rmSync(FRESH_DATA_DIR, { recursive: true, force: true });
   console.log(`e2e: ${name} is a fresh install (Bible fixture loaded, no owner)`);
-}
-
-// The fixture server builds the app before it listens, so once it answers
-// there is a build to serve.
-async function waitForBuild(timeoutMs = 170_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    try {
-      await fetch(`http://127.0.0.1:${mainPort}/api/health`);
-      return;
-    } catch {
-      if (Date.now() >= deadline) {
-        throw new Error(`No server on port ${mainPort}; start it with \`pnpm e2e:serve\`.`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-  }
 }
 
 const command = process.argv[2];

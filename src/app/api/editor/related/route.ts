@@ -8,6 +8,7 @@ import { formatReference, parseReference } from "@/lib/bible/reference";
 import { translationInfo } from "@/lib/editor/passage-data";
 import type { RelatedData } from "@/lib/editor/types";
 import { relatedPassages } from "@/lib/embeddings/related";
+import { privateJson } from "@/lib/http";
 import { findTranslation } from "@/lib/items/cards";
 import { getDefaultTranslationId } from "@/lib/site";
 
@@ -24,12 +25,12 @@ export async function GET(request: NextRequest) {
 
   const params = request.nextUrl.searchParams;
   const parsed = parseReference(params.get("ref")?.trim() ?? "");
-  if (!parsed.ok) return Response.json({ error: parsed.error.message }, { status: 400 });
+  if (!parsed.ok) return privateJson({ error: parsed.error.message }, { status: 400 });
 
   const db = publicDb();
   const translations = await listTranslations(db, await getDefaultTranslationId());
   const translation = findTranslation(params.get("t") ?? undefined, translations) ?? translations[0];
-  if (!translation) return Response.json({ error: "No translations are loaded." }, { status: 404 });
+  if (!translation) return privateJson({ error: "No translations are loaded." }, { status: 404 });
 
   const ranges = normalizeRanges(parsed.ranges);
   const related = await relatedPassages(
@@ -42,5 +43,5 @@ export async function GET(request: NextRequest) {
     reference: formatReference(ranges),
     translation: translationInfo(translation),
   };
-  return Response.json(data);
+  return privateJson(data);
 }

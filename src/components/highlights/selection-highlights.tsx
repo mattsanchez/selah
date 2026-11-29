@@ -11,6 +11,8 @@ import { HighlightCard } from "./highlight-card";
 import { HighlightForm } from "./highlight-form";
 
 type SelectionHighlightsProps = {
+  // The account the page is rendered for.
+  userId: string;
   // The page: the passage, its `t` parameter, the selection and whether a
   // click adds verses to it.
   ranges: readonly VerseRange[];
@@ -33,6 +35,7 @@ const smallLink =
 // them, and write about them ("Reflect" and "Note"). Rendered for the
 // signed-in owner only.
 export function SelectionHighlights({
+  userId,
   ranges,
   t,
   selection,
@@ -101,6 +104,7 @@ export function SelectionHighlights({
           )}
           <HighlightForm
             kind="new"
+            userId={userId}
             v={referenceSlug(selection)}
             p={referenceSlug(ranges)}
             t={t}
@@ -110,6 +114,7 @@ export function SelectionHighlights({
         </div>
       </section>
       <SelectionWriting
+        userId={userId}
         ranges={ranges}
         t={t}
         selection={selection}

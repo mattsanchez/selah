@@ -8,7 +8,18 @@ import {
   type CreateResult,
   type SaveResult,
 } from "@/app/items/actions";
+import { checkAccount, holdForAccount } from "@/components/account/account-state";
 import { editItemPath } from "@/lib/items-url";
+
+import {
+  adoptLegacy,
+  hasLegacyNewDraft,
+  itemDraftKey,
+  legacyItemDraftKey,
+  legacyNewDraftKey,
+  newDraftKey,
+  readKept,
+} from "./draft-store";
 
 import {
   MAX_UNANSWERED,
@@ -18,7 +29,6 @@ import {
   newToken,
   same,
   type Kept,
-  type OldKept,
   type Values,
 } from "./kept-draft";
 
@@ -46,6 +56,12 @@ import {
 // not saved until the writer chooses: it is never thrown away, nor written
 // over the other text, without asking. A save is refused by the server on
 // the same grounds, so two tabs cannot silently write over each other.
+//
+// Text belongs to the account the page was rendered for (`userId`): it is
+// kept under that account (draft-store.ts), and every save names it. The
+// server refuses a save when the session is someone else's by then; the text
+// stays kept for its writer, and the page is loaded again for whoever is
+// signed in (src/components/account).
 
 export type { Values };
 
@@ -57,6 +73,11 @@ export type SaveFailure = Extract<SaveResult, { ok: false }>;
 export const AUTOSAVE_DELAY_MS = 800;
 
 type AutosaveOptions = {
+  // The account the page was rendered for, which the text is of.
+  userId: string;
+  // Whether text kept for a new post before accounts were kept apart can only
+  // be this account's, and may be offered to it.
+  ownsLegacyDrafts: boolean;
   // The item, once there is one.
   id?: string;
   kind: "reflection" | "note";
@@ -72,7 +93,17 @@ type AutosaveOptions = {
   onRestore: (values: Values) => void;
 };
 
-export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anchor, onRestore }: AutosaveOptions) {
+export function useAutosave({
+  userId,
+  ownsLegacyDrafts,
+  id: givenId,
+  kind,
+  saved,
+  savedAt,
+  saveToken,
+  anchor,
+  onRestore,
+}: AutosaveOptions) {
   const [status, setStatus] = useState<SaveStatus>(givenId ? "saved" : "new");
   const [failure, setFailure] = useState<SaveFailure>({ ok: false });
   const [id, setId] = useState(givenId);
@@ -92,8 +123,15 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   // The save in flight, which every flush meanwhile waits for.
   const saving = useRef<Promise<string | undefined> | null>(null);
-  const newKey = `selah:draft:new:${kind}:${anchor?.v ?? ""}`;
-  const key = () => (itemId.current ? `selah:draft:${itemId.current}` : newKey);
+  const newKey = newDraftKey(userId, kind, anchor?.v);
+  const key = () => (itemId.current ? itemDraftKey(userId, itemId.current) : newKey);
+  const legacyNewKey = legacyNewDraftKey(kind, anchor?.v);
+  // Whether there is such text to offer.
+  const [legacyDraft, setLegacyDraft] = useState(false);
+  // What is written is nowhere but on this page: it could not be kept.
+  const unkept = useRef(false);
+
+  useEffect(() => holdForAccount(() => unkept.current && !same(latest.current, stored.current)), []);
 
   const restoreRef = useRef(onRestore);
   useEffect(() => {
@@ -104,8 +142,10 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
     try {
       const kept: Kept = { v: 2, ...values, base: storedToken.current, sent: unanswered.current, at: Date.now() };
       localStorage.setItem(key(), JSON.stringify(kept));
+      unkept.current = false;
     } catch {
       // Storage is full or off: autosave alone.
+      unkept.current = true;
     }
   };
 
@@ -174,8 +214,8 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
       let answered = true;
       try {
         result = itemId.current
-          ? await saveItemAction({ id: itemId.current, ...sending, token, after })
-          : await createDraftAction({ kind, ...sending, ...anchor, token });
+          ? await saveItemAction({ as: userId, id: itemId.current, ...sending, token, after })
+          : await createDraftAction({ as: userId, kind, ...sending, ...anchor, token });
       } catch {
         answered = false;
         result = {
@@ -195,6 +235,10 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
         }
         setFailure(result);
         setStatus("failed");
+        if (refused.otherAccount) {
+          keep(latest.current);
+          checkAccount();
+        }
         return itemId.current;
       }
       const made = "id" in result ? (result as Extract<CreateResult, { ok: true }>) : undefined;
@@ -243,7 +287,13 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
     let restore: ReturnType<typeof setTimeout> | undefined;
     try {
       const where = key();
-      const kept = JSON.parse(localStorage.getItem(where) ?? "null") as Kept | OldKept | null;
+      // Only its owner is given an item's editor.
+      if (givenId) adoptLegacy(localStorage, legacyItemDraftKey(givenId), where);
+      const kept = readKept(localStorage, where);
+      if (!kept && !givenId && ownsLegacyDrafts && hasLegacyNewDraft(localStorage, legacyNewKey)) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setLegacyDraft(true);
+      }
       if (kept) {
         const draft = keptValues(kept);
         // As the page was rendered: not the refs, which this changes (and
@@ -259,7 +309,7 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
           // Here, before the kept text is painted, so it is never shown as
           // saved: what the server rendered cannot know of it.
           if (decision === "conflict") {
-            // eslint-disable-next-line react-hooks/set-state-in-effect
+             
             showConflict(saveToken ?? null);
             // What is kept goes on following the save it was written on (for
             // text kept before save tokens, one the item can never have).
@@ -283,6 +333,30 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flush]);
+
+  // Takes over what was kept for a new post before accounts were kept apart:
+  // the writer says it is theirs.
+  const recoverLegacy = useCallback(() => {
+    // Nothing written here since is written over.
+    if (itemId.current || !blank(latest.current)) return;
+    if (!adoptLegacy(localStorage, legacyNewKey, newKey)) return;
+    setLegacyDraft(false);
+    const kept = readKept(localStorage, newKey);
+    if (!kept) return;
+    latest.current = keptValues(kept);
+    setStatus("unsaved");
+    restoreRef.current(latest.current);
+    void flush();
+  }, [flush, legacyNewKey, newKey]);
+
+  const discardLegacy = useCallback(() => {
+    try {
+      localStorage.removeItem(legacyNewKey);
+    } catch {
+      // No storage.
+    }
+    setLegacyDraft(false);
+  }, [legacyNewKey]);
 
   // The writer's choice in a conflict: save the text here over the other.
   const keepMine = useCallback(() => {
@@ -317,5 +391,16 @@ export function useAutosave({ id: givenId, kind, saved, savedAt, saveToken, anch
     }
   }, [newKey]);
 
-  return { id, status, failure, change, flush, discard, keepMine, useSaved };
+  return {
+    id,
+    status,
+    failure,
+    change,
+    flush,
+    discard,
+    keepMine,
+    useSaved,
+    // Offered while nothing is written here.
+    legacyDraft: legacyDraft && status === "new" ? { recover: recoverLegacy, discard: discardLegacy } : undefined,
+  };
 }

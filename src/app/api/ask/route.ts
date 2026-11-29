@@ -4,8 +4,10 @@ import { adminDb, publicDb } from "@/db/app";
 import { MAX_QUESTION_LENGTH, answerStream, capMessage, eventLine, preflight, type AskRequest } from "@/lib/ask/ask";
 import { MAX_HISTORY_TURNS, type Turn } from "@/lib/ask/prompt";
 import { dailyCap } from "@/lib/ask/store";
+import { PRIVATE, privateJson } from "@/lib/http";
 import { getSiteSettings } from "@/lib/site";
 
+import { otherAccount } from "../editor/owner";
 import { askAccess, askPassage } from "./access";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +16,7 @@ export const dynamic = "force-dynamic";
 // stub provider, and only then, a request may name its own.
 const TEST_CAP_HEADER = "x-selah-test-cap";
 
-const refuse = (message: string, status = 400) => Response.json({ error: message }, { status });
+const refuse = (message: string, status = 400) => privateJson({ error: message }, { status });
 
 type Body = {
   reference?: unknown;
@@ -44,6 +46,9 @@ export async function POST(request: NextRequest) {
   const access = await askAccess();
   if (access instanceof Response) return access;
   const { owner, provider, model } = access;
+  // A conversation another account began is not asked on as this one.
+  const other = otherAccount(request, owner);
+  if (other) return other;
 
   const body = (await request.json().catch(() => null)) as Body | null;
   const question = typeof body?.question === "string" ? body.question.trim() : "";
@@ -88,7 +93,7 @@ export async function POST(request: NextRequest) {
     headers: {
       "content-type": "application/x-ndjson; charset=utf-8",
       // Not to be held back by compression or a proxy.
-      "cache-control": "no-store, no-transform",
+      "cache-control": `${PRIVATE}, no-transform`,
       "x-accel-buffering": "no",
     },
   });

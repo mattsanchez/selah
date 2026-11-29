@@ -5,6 +5,7 @@ import { suggestPassages } from "@/lib/ask/suggest";
 import { formatReference } from "@/lib/bible/reference";
 import { translationInfo } from "@/lib/editor/passage-data";
 import type { RelatedData } from "@/lib/editor/types";
+import { privateJson } from "@/lib/http";
 
 import { askAccess, askPassage } from "../access";
 
@@ -25,5 +26,5 @@ export async function GET(request: NextRequest) {
     reference: formatReference(ranges),
     translation: translationInfo(translation),
   };
-  return Response.json(data);
+  return privateJson(data);
 }

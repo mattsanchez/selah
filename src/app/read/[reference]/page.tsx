@@ -151,6 +151,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
   if (ask && columns.length > 0) {
     panel = (
       <ReaderAskPanel
+        userId={owner.id}
         reference={selection.length > 0 ? formatReference(selection) : reference}
         translationId={columns[0].translation.id}
         closeHref={readerPath(ranges, canonicalT)}
@@ -192,6 +193,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
         actions={
           owner && (
             <SelectionHighlights
+              userId={owner.id}
               ranges={ranges}
               t={canonicalT}
               selection={selection}

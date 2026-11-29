@@ -7,6 +7,7 @@ import { formatReference } from "@/lib/bible/reference";
 import { searchVerses } from "@/lib/bible/search";
 import { embeddedTranslations } from "@/lib/embeddings/passages";
 import type { SearchData } from "@/lib/editor/types";
+import { privateJson } from "@/lib/http";
 import { parseScope, parseSearchMode, scopeRanges } from "@/lib/search-url";
 import { getDefaultTranslationId } from "@/lib/site";
 
@@ -57,5 +58,5 @@ export async function GET(request: NextRequest) {
       text: hit.text,
     })),
   };
-  return Response.json(data);
+  return privateJson(data);
 }

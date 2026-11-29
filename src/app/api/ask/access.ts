@@ -6,6 +6,7 @@ import { listTranslations, type Translation } from "@/lib/bible/passage";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { parseReference } from "@/lib/bible/reference";
 import type { VerseRange } from "@/lib/bible/verse-id";
+import { privateJson } from "@/lib/http";
 import { findTranslation } from "@/lib/items/cards";
 import { translationParam } from "@/lib/reader-url";
 import { getDefaultTranslationId } from "@/lib/site";
@@ -16,9 +17,9 @@ import { getDefaultTranslationId } from "@/lib/site";
 // there is no Ask, and a call says so without saying why.
 export async function askAccess(): Promise<{ owner: Owner; provider: AiProvider; model: string } | Response> {
   const owner = await getOwner();
-  if (!owner) return Response.json({ error: "Sign in to use Ask." }, { status: 401 });
+  if (!owner) return privateJson({ error: "Sign in to use Ask." }, { status: 401 });
   const provider = await loadAiProvider();
-  if (!provider.answerModel) return Response.json({ error: "Ask is off on this install." }, { status: 404 });
+  if (!provider.answerModel) return privateJson({ error: "Ask is off on this install." }, { status: 404 });
   return { owner, provider, model: provider.answerModel };
 }
 
@@ -27,11 +28,11 @@ export type AskPassage = { ranges: VerseRange[]; translation: Translation; t?: s
 // A passage and translation as a request names them, or what is wrong.
 export async function askPassage(reference: string, name: string | undefined): Promise<AskPassage | Response> {
   const parsed = parseReference(reference.trim());
-  if (!parsed.ok) return Response.json({ error: parsed.error.message }, { status: 400 });
+  if (!parsed.ok) return privateJson({ error: parsed.error.message }, { status: 400 });
   const defaultId = await getDefaultTranslationId();
   const translations = await listTranslations(publicDb(), defaultId);
   const translation = findTranslation(name, translations) ?? translations[0];
-  if (!translation) return Response.json({ error: "No translations are loaded." }, { status: 404 });
+  if (!translation) return privateJson({ error: "No translations are loaded." }, { status: 404 });
   return {
     ranges: normalizeRanges(parsed.ranges),
     translation,
