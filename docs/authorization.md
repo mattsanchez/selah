@@ -41,7 +41,7 @@ What reads as whom:
 - **`selah_app` itself** may enter any viewer or service: its password is as sensitive as the data. `selah_auth` reads the owner's password hash, `selah_config` the sealed AI keys.
 - **`selah.create_owner`** can be called by `selah_app` while there is no owner; the setup token is checked by the app. Afterwards it does nothing.
 - **`selah.accept_invite`** makes a user for whoever calls it with the code of an open invite and the identity and email address it is for, which the app must have verified. `selah.end_session` signs anyone out whose session id it is given.
-- **Definer functions** (`grant_share`, `item_shares`, `revoke_share`, `is_active_user`, `resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
+- **Definer functions** (`grant_share`, `item_shares`, `revoke_share`, `is_active_user`, `resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`, `site_owner`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
 - **Ask's saved answers and the daily count** are the install's, not a user's, and only the owner reaches them.
 - **The check is made once** per process. A role widened later is noticed at the next start.
 
@@ -101,18 +101,24 @@ How the policies are built:
 
 Public and unlisted posts have no published copy: an autosave of one is what visitors see next.
 
-## Audit: who public posts are attributed to
+## What the public site lists
 
-From before sharing, and not changed by it. A hosted install's members can publish, and public listings do not ask whose a post is (`listed()` in `src/lib/items/public.ts`). A decision on it is open.
+The public site is its owner's. A hosted install's members can publish, and their public posts are readable by anyone at their own addresses, but are in none of the site's listings.
 
-| Where a member's public post is | What it says about its writer |
+| Surface | Holds |
 | :--- | :--- |
-| `/atom.xml` and the tag and passage Atom feeds | **Wrong:** `<author>` is `site.handle`, the install owner's (`feed()` in `src/lib/public-feed.ts`) |
-| `/rss.xml` and the tag and passage RSS feeds | Names no writer; listed under the site's title, beside the owner's |
-| Front, tag and passage pages, sitemap | Names no writer; listed beside the owner's |
-| Its permalink, metadata and Open Graph image | Names no writer, only the site's title |
+| Front page, `/rss.xml`, `/atom.xml` | The site owner's public posts |
+| Tag pages, their feeds and images | The same, with that tag. A tag the owner has no public post under is Not Found |
+| Passage pages and their feeds | The same, on those verses. The passage's text is printed whatever is listed |
+| Sitemap | The same posts, and their tags and passages |
+| A permalink, `/items/<id>` and the post's image | Any writer's public post; unlisted with the link; private for its writer |
 
-Handles of users are shown on none of these, and `site.handle` is nowhere else on the public site.
+- **The owner** is the one user with the role `owner`. Anonymous requests read no user row: the listings ask `selah.site_owner()` (0015), which gives that user's id or nothing, inside the query itself (`listed()` in `src/lib/items/public.ts`). This is the app's filter, not a policy: row-level security still lets anyone read any public item.
+- **No owner, empty listings.** Until someone accepts an invite made with `--owner`, every listing and feed is empty. Nothing promotes anyone: the first invite accepted is a member unless it said otherwise.
+- **A disabled owner's** public posts stay listed, as they stay readable. Disabling stops sign-in; it publishes and unpublishes nothing.
+- **Attribution.** The feeds' author is `site.handle`, and every entry in them is the owner's. A permalink, its metadata and its image name no writer, only the site's title. Another writer's permalink does not link to the tag and passage listings, which would not hold it.
+
+There are no feeds or pages per writer. Handles of users are shown nowhere public.
 
 ## Identity
 
@@ -152,7 +158,7 @@ SELAH_AUTHZ_TEST_ADMIN_URL=postgres://admin:admin@127.0.0.1:55432/admin pnpm tes
 docker rm -f selah-authz
 ```
 
-`src/db/pilot.test.ts` covers the [pilot's database checks](pilot.md#the-commands): that they pass, and fail on weakened policies.
+`src/db/pilot.test.ts` covers the [pilot's database checks](pilot.md#the-commands): that they pass, and fail on weakened policies. `src/db/listings.test.ts` covers [what the public site lists](#what-the-public-site-lists), with and without an owner; `e2e/accounts/listings.spec.ts` the same on the served pages and feeds.
 
 `pnpm test` skips them when `SELAH_AUTHZ_TEST_ADMIN_URL` is unset. CI runs them on Postgres 16 and 17.
 

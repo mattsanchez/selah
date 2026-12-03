@@ -27,7 +27,7 @@ type PublishMenuProps = {
 };
 
 const CHOICES: { value: Exclude<ItemVisibility, "private">; label: string; hint: string }[] = [
-  { value: "public", label: "Public", hint: "In your feed, for anyone" },
+  { value: "public", label: "Public", hint: "For anyone to read" },
   { value: "unlisted", label: "Unlisted", hint: "Only for those with the link" },
 ];
 

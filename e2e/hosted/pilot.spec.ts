@@ -72,6 +72,7 @@ test.describe("the pilot's smoke checks", () => {
     const output = await passes(RUNTIME, "check", "--users", users);
     expect(output).toContain("sslmode=verify-full");
     expect(output).toMatch(/^PASS +B cannot read A's private draft/m);
+    expect(output).toMatch(/^PASS +the front page, tag and passage listings/m);
     expect(output).toMatch(/^PENDING +a named recipient/m);
 
     // The certificate is really verified: without its authority, no connection.

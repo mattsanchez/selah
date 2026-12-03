@@ -258,6 +258,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "resolve_local_session", definer: true, callers: ["selah_app"] },
         { name: "resolve_session", definer: true, callers: ["selah_app"] },
         { name: "revoke_share", definer: true, callers: ["selah_user"] },
+        { name: "site_owner", definer: true, callers: ["selah_anon", "selah_user"] },
         { name: "viewer", definer: false, callers: ["selah_anon", "selah_user"] },
       ]);
       for (const fn of functions) expect(fn.config, fn.name).toContain('search_path=""');

@@ -13,9 +13,8 @@ This page has the order of work. The settings themselves are in [social sign-in]
 | :--- | :--- | :--- |
 | Google or GitHub | Real setup from step 1. Decide before the first invite: see [provider](#provider-specific-settings). | A parameter: `SELAH_SIGN_IN_PROVIDER` |
 | Whether a named recipient sees later edits | [Sharing](authorization.md#sharing-with-named-users), which is off | `PENDING` in `pnpm pilot check` |
-| What the public pages and feeds show once others publish | [Attribution](authorization.md#audit-who-public-posts-are-attributed-to), which is wrong for a member's posts in Atom | `PENDING` in `pnpm pilot check` |
 
-So the pilot cannot yet pass the parts about named shares and feeds.
+So the pilot cannot yet pass the part about named shares.
 A `PENDING` line is not a pass.
 The assertions for each go where `PENDING` is in `scripts/pilot-checks.ts` once it is decided; the check that a share gives its recipient nothing is then to be replaced.
 
@@ -46,7 +45,7 @@ The assertions for each go where `PENDING` is in `scripts/pilot-checks.ts` once 
 | `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold | no |
 | `pnpm pilot storage [--limit-mb 500]` | migrator | The databases' and largest tables' sizes. Fails at the limit | no |
 | `pnpm pilot env` | runtime | The environment is complete for hosted mode and sign-in, with no migrating login | no |
-| `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, shares open nothing yet | in one transaction, always rolled back |
+| `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, shares open nothing yet, and the public listings hold the owner's posts only | in one transaction, always rolled back |
 | `pnpm pilot auth` | runtime | With the publishable key: asymmetric signing keys, only the one provider on, where the provider sends people back, no table from the Data API | no |
 | `pnpm pilot site` | runtime | As a visitor to `SELAH_URL`: health, public pages and feeds, a seeded chapter, private pages and APIs closed, the callback's address and caching | no |
 
@@ -89,7 +88,7 @@ env -u DATABASE_URL SELAH_APP_DATABASE_URL=postgres://selah_app:scratch-app@127.
   pnpm pilot check --plaintext --users <A>,<B>
 ```
 
-All checks should pass, with one skip (TLS) and two pending.
+All checks should pass, with one skip (TLS) and one pending.
 Leave out the `search_path` line, and it fails with `type "vector" does not exist`.
 
 ```sh
@@ -152,7 +151,7 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
    pnpm pilot env && pnpm pilot auth && pnpm pilot site
    ```
    `env` checks the shell it runs in, not Vercel: compare the two by hand.
-9. **Invite the two people** from the migrator shell, which for this also needs `SELAH_HOSTED=1`, `SELAH_URL` and the three sign-in variables: `pnpm accounts invite <email> --owner --handle <handle>` for one and `pnpm accounts invite <email> --handle <handle>` for the other. After both have accepted, `pnpm accounts users` has their ids.
+9. **Invite the two people** from the migrator shell, which for this also needs `SELAH_HOSTED=1`, `SELAH_URL` and the three sign-in variables: `pnpm accounts invite <email> --owner --handle <handle>` for one and `pnpm accounts invite <email> --handle <handle>` for the other. After both have accepted, `pnpm accounts users` has their ids. The `--owner` invite is what makes the site's owner, whose public posts are the only ones [the site lists](authorization.md#what-the-public-site-lists): until it is accepted the front page and feeds are empty, whoever else has joined.
 10. **Run the preflight** in the runtime shell, then the [checks by hand](#checks-by-hand):
     ```sh
     pnpm pilot check --users <A>,<B>
@@ -183,7 +182,8 @@ The scripts sign no one in on a real service. With two real people on the deploy
 | Each accepts their invite, signs out and in again | One account each; `pnpm accounts users` agrees | `e2e/hosted/social.spec.ts` |
 | A third person, with no invite, signs in | Refused; no user in Supabase Auth either (this shows the hook is on) | the same |
 | Open the used invite as someone else | Refused | the same |
-| A writes a draft, then publishes another post | B and a signed-out browser never see the draft, by its address either. The public post is on the front page, its tag page, RSS, Atom and sitemap | `pilot check` (database only) |
+| A (the owner) writes a draft, then publishes another post | B and a signed-out browser never see the draft, by its address either. The public post is on the front page, its tag page, RSS, Atom and sitemap | `pilot check` (database only) |
+| B publishes a post; look for it signed out | It opens at its own address and names no writer. It is not on the front page, its tag or passage pages, RSS, Atom or sitemap: [the site's listings](authorization.md#what-the-public-site-lists) are the owner's | `e2e/accounts/listings.spec.ts`; `pilot check` (database only) |
 | A unpublishes it, then reload its pages and OG image in the signed-out browser | Gone, with no copy from Vercel's cache. Feed readers may keep their own | not covered on a CDN |
 | One browser: A signs out, B signs in; also with a tab of A's still open | Nothing of A's, drafts included; the stale tab cannot save as B | `social.spec.ts` |
 | Response headers of `/items`, `/api/account` and `/auth/callback` in the browser | `private` or `no-store`; no cache hit from Vercel | `pilot site` (two of them) |
@@ -192,7 +192,6 @@ The scripts sign no one in on a real service. With two real people on the deploy
 | Vercel's and Supabase's logs afterwards | No token, password or invite code | `social.spec.ts` (app logs) |
 | Pause and resume the project | `pnpm pilot site` passes again with no redeploy | not covered |
 | A shares a draft with B, then revokes | **Pending** the shared-edit decision | |
-| Whose name each public page and feed gives a post | **Pending** the feed decision | |
 
 Stop the pilot if anyone reads or changes something of the other's: disable the users, and take the deployment down.
 

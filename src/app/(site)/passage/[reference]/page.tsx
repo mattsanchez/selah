@@ -75,7 +75,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
 const link =
   "rounded-sm underline underline-offset-4 hover:text-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-500 dark:hover:text-stone-100";
 
-// A passage, and every public item on verses that overlap it: an item on
+// A passage, and every listed item on verses that overlap it: an item on
 // Romans 8:28 is on /passage/romans-8, and so is one on Romans 7:24-8:2.
 // The passage itself comes first, in the site's default translation, with
 // the way into the reader. See src/lib/public-url.ts for the addresses.

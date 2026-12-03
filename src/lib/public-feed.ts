@@ -57,7 +57,8 @@ export function entryDescription(entry: FeedEntry): string {
   return summary || (passage ? `On ${passage.reference}.` : "");
 }
 
-// What a feed is of: the whole site, a tag or a passage.
+// What a feed is of: the whole site, a tag or a passage. Each holds the site
+// owner's posts only, so site.handle is its author.
 export type FeedScope =
   | { kind: "site" }
   | { kind: "tag"; slug: string; name: string; path: string }
@@ -139,7 +140,7 @@ export async function resolvePermalink(
   return { item, canonical: segment === (slug ? `${slug}-${parsed.key}` : parsed.key) };
 }
 
-// The scope of a tag's feed, while a public item has the tag.
+// The scope of a tag's feed, while a listed item has the tag.
 export async function tagScope(segment: string): Promise<FeedScope | undefined> {
   const slug = tagSlug(decodeSegment(segment));
   const tag = slug ? await publicTag(publicDb(), slug) : undefined;

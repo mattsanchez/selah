@@ -17,7 +17,7 @@ type Props = PageProps<"/tag/[slug]">;
 const first = (value: string | string[] | undefined) =>
   Array.isArray(value) ? value[0] : value;
 
-// The tag a slug names, while a public item has it.
+// The tag a slug names, while a listed item has it.
 const load = cache(async (segment: string) => {
   const typed = decodeSegment(segment);
   const slug = tagSlug(typed);
@@ -40,7 +40,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   });
 }
 
-// The public items with a tag, newest first. A tag no public item has is not
+// The listed items with a tag, newest first. A tag no listed item has is not
 // found, so the names of private tags never show.
 export default async function TagPage({ params, searchParams }: Props) {
   const loaded = await load((await params).slug);
