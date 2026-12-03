@@ -472,17 +472,17 @@ What a visitor sees, with no account: the writer's items in one calm column of s
 
 | Address | What it is |
 | :--- | :--- |
-| `/` | The feed: public items of every kind, newest first, ten to a page (`/?page=2`). The signed-in owner also gets "New post". |
+| `/` | The feed: the site owner's public items of every kind, newest first, ten to a page (`/?page=2`). The signed-in owner also gets "New post". |
 | `/p/<slug>-<key>` | One item's permalink, e.g. `/p/no-condemnation-3f9a2c1b7d4e` or `/p/romans-8-38-39-c790edf191bc`. |
 | `/tag/<slug>` | The public items with a tag. |
 | `/passage/<reference>` | The passage in the default translation, then every public item on verses that overlap it: `/passage/romans-8` lists an item on Romans 8:28 and one on Romans 7:24-8:2. Any reference the reader takes works (`/passage/rom-8`, `/passage/john-3-16-21`) and redirects to the reader's spelling. |
-| `/rss.xml`, `/atom.xml` | RSS 2.0 and Atom feeds of the latest 20 public items, with their full content, verses and attributions. Every tag and passage page has its own: `/tag/grace/rss.xml`, `/passage/romans-8/atom.xml`. |
+| `/rss.xml`, `/atom.xml` | RSS 2.0 and Atom feeds of the latest 20 of those items, with their full content, verses and attributions. Every tag and passage page has its own: `/tag/grace/rss.xml`, `/passage/romans-8/atom.xml`. |
 | `/sitemap.xml`, `/robots.txt` | For search engines: the public items, tags and passages. |
 | `/items/<id>` | How a post links to another item (the editor's "My content"). A visitor is sent on to the item's permalink while it is public or unlisted; the owner goes to the item itself. |
 
 **Permalinks.** The key is the first twelve hex digits of the item's id, so it never changes; the slug before it is for people (a reflection's title, a note's first words, a highlight's reference). A permalink with an old slug, or with the key alone, redirects to the current one.
 
-**Who sees what.** Public items are listed everywhere above. Unlisted items open at their permalink, carry `noindex`, and are in no list, feed or sitemap. Private items are not found for anyone but the owner, who sees them at their permalink marked private. The owner's own queries in `src/lib/items/queries.ts` never serve these pages; `src/lib/items/public.ts` does, with the condition on `visibility` in one place (`listed()`, `reachable()`).
+**Who sees what.** The site owner's public items are listed everywhere above. On a hosted install with other writers, theirs open at their permalinks and are listed nowhere ([what the public site lists](docs/authorization.md#what-the-public-site-lists)). Unlisted items open at their permalink, carry `noindex`, and are in no list, feed or sitemap. Private items are not found for anyone but the owner, who sees them at their permalink marked private. The owner's own queries in `src/lib/items/queries.ts` never serve these pages; `src/lib/items/public.ts` does, with the conditions on `visibility` and the owner in one place (`listed()`, `reachable()`).
 
 **Sharing.** Every public page has Open Graph and Twitter card tags and an image beside it (`/p/<key>/og.png`, `/passage/romans-8/og.png`, `/tag/grace/og.png`, `/og.png`). A shared highlight previews as the verse, with its reference, translation and color; a reflection as its title and first words. The images are drawn on the server from the font files in `src/fonts`, with no request anywhere else: characters the font does not have (emoji, scripts other than Latin, Greek and Cyrillic) are left out of the image rather than fetched. Absolute URLs use `SELAH_URL` when it is set, otherwise the address the request came to.
 

@@ -12,8 +12,9 @@ const MAX_ITEMS = 10_000;
 
 export const dynamic = "force-dynamic";
 
-// The public pages: the front page, every public item, every tag and every
-// passage a public item is on. Unlisted and private items are not in it.
+// The site owner's public pages: the front page, their public items, and the
+// tags and passages those are on. Nothing else is in it (see
+// src/lib/items/public.ts).
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const db = publicDb();
   const [origin, { items }, tags] = await Promise.all([

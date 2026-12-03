@@ -51,7 +51,13 @@ export async function become(context: BrowserContext, person: Person | null): Pr
 
 export async function makeItem(
   person: Person,
-  input: { title?: string; markdown: string; visibility?: ItemVisibility; tags?: { slug: string; name: string }[] },
+  input: {
+    title?: string;
+    markdown: string;
+    visibility?: ItemVisibility;
+    tags?: { slug: string; name: string }[];
+    passages?: { start: number; end: number }[];
+  },
 ): Promise<string> {
   const { db, client } = createDb(accountsUrl(), { max: 1 });
   try {
@@ -61,7 +67,7 @@ export async function makeItem(
       title: input.title ?? "Autosave",
       markdown: input.markdown,
       tags: input.tags,
-      passages: [],
+      passages: input.passages ?? [],
     });
     if (input.visibility) await setVisibility(db, { ownerId: person.id, id }, input.visibility);
     return id;

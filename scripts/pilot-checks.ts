@@ -12,7 +12,7 @@ import { DEFAULT_TRANSLATION_ID } from "../src/lib/bible/import/sources";
 import { hostedProblems, socialSignIn, type SignInProvider } from "../src/lib/env";
 import { inviteCodeHash } from "../src/lib/identity/invite-code";
 import { ACCEPTED_ALGORITHMS, type VerifiedIdentity } from "../src/lib/identity/verify";
-import { findReachable, publicTag } from "../src/lib/items/public";
+import { findReachable, listPublicItems, publicTag, publicTags } from "../src/lib/items/public";
 import { createItem, deleteItem, loadItems, updateItem, type ItemVisibility } from "../src/lib/items/queries";
 import { grantShare, listShares, revokeShare } from "../src/lib/items/shares";
 import { itemKey } from "../src/lib/public-url";
@@ -137,11 +137,6 @@ export const PENDING: readonly Result[] = [
     name: "a named recipient reads what was shared, and loses it on revocation (pages, /items/<id>, OG image, cached copies)",
     detail: "waits on whether a recipient sees later edits; today a share gives its recipient nothing",
   },
-  {
-    status: "pending",
-    name: "feeds, tag and passage pages and the sitemap show and attribute the right writer's public posts",
-    detail: "waits on the feed decision; see the attribution audit in docs/authorization.md",
-  },
 ];
 
 export type DatabaseCheck = {
@@ -152,7 +147,8 @@ export type DatabaseCheck = {
 };
 
 // Connects as the served app does and checks what two users and a visitor can
-// reach. It writes sample items as A inside one transaction that is always
+// reach and what the public listings show. It writes sample items as A and B
+// inside one transaction that is always
 // rolled back, so nothing it makes is ever visible to anyone else.
 export async function checkDatabase({ url, users: [a, b] }: DatabaseCheck): Promise<Result[]> {
   const { results, add, check } = checklist();
@@ -202,7 +198,7 @@ export async function checkDatabase({ url, users: [a, b] }: DatabaseCheck): Prom
     const made: string[] = [];
     try {
       await db.transaction(async (outer) => {
-        await isolation(actingIn(outer), a, b, made, check);
+        await isolation(actingIn(outer), a, b, made, check, add);
         throw new RollBack();
       });
     } catch (error) {
@@ -226,6 +222,7 @@ async function isolation(
   b: string,
   made: string[],
   check: ReturnType<typeof checklist>["check"],
+  add: ReturnType<typeof checklist>["add"],
 ): Promise<void> {
   const A: As = { userId: a };
   const B: As = { userId: b };
@@ -299,13 +296,10 @@ async function isolation(
     for (const viewer of [VISITOR, B]) {
       const problem = await expect(viewer, ids.public, true);
       if (problem) return problem;
-      const found = await as(viewer, async (db) => ({
-        item: await findReachable(db, ids.public),
-        tag: await publicTag(db, tagOf("public")),
-      }));
-      if (!found.item || !found.tag) return "the public site's queries did not find it";
+      if (!(await as(viewer, (db) => findReachable(db, ids.public)))) return "its link did not find it";
     }
   });
+  await listings(as, { a, b, tagOfA: tagOf("public"), mark }, made, check, add);
 
   await check("B cannot change or delete A's posts", async () => {
     const ref = { ownerId: a, id: ids.public };
@@ -351,6 +345,64 @@ async function isolation(
     if (!(await as(A, (db) => revokeShare(db, ids.private, handleB)))) return "the revocation was refused";
     if ((await as(A, (db) => listShares(db, ids.private))).length > 0) return "the share is still listed";
     return expect(B, ids.private, false);
+  });
+}
+
+// The public listings are the site owner's (docs/authorization.md): A's and
+// B's public posts are each in them only if their writer is the owner, and
+// open by their links either way.
+async function listings(
+  as: ReturnType<typeof actingIn>,
+  { a, b, tagOfA, mark }: { a: string; b: string; tagOfA: string; mark: string },
+  made: string[],
+  check: ReturnType<typeof checklist>["check"],
+  add: ReturnType<typeof checklist>["add"],
+): Promise<void> {
+  const tagOfB = `pilot-public-b-${mark}`;
+  const ofB = await as({ userId: b }, (db) =>
+    createItem(db, {
+      ownerId: b,
+      kind: "note",
+      title: "Pilot check (B's public)",
+      markdown: "Written by `pnpm pilot check` and rolled back.",
+      visibility: "public",
+      passages: [{ start: JOHN_3_16, end: JOHN_3_16 }],
+      translationId: DEFAULT_TRANSLATION_ID,
+      tags: [{ slug: tagOfB, name: tagOfB }],
+    }),
+  );
+  made.push(ofB);
+
+  const [{ owner }] = await as({}, (db) => db.execute<{ owner: string | null }>(sql`select selah.site_owner() as owner`));
+  if (owner === null) {
+    add("skip", "the install has a site owner", "no one has accepted an --owner invite: the public listings are empty");
+  }
+  // Who is expected to be listed comes from each user's own row, not from the
+  // function the listings ask.
+  const isOwner = async (userId: string) => {
+    const [row] = await as({ userId }, (db) => db.select({ role: user.role }).from(user));
+    return row?.role === "owner";
+  };
+  const posts = [
+    { writer: "A", listed: await isOwner(a), tag: tagOfA },
+    { writer: "B", listed: await isOwner(b), tag: tagOfB },
+  ];
+  await check("the front page, tag and passage listings, feeds and sitemap hold the site owner's public posts only", async () => {
+    for (const viewer of [{}, { userId: a }, { userId: b }]) {
+      for (const post of posts) {
+        const { listed } = post;
+        const seen = await as(viewer, async (db) => ({
+          items: (await listPublicItems(db, { tag: post.tag }, { limit: 5 })).items.length > 0,
+          "tag page": (await publicTag(db, post.tag)) !== undefined,
+          "sitemap's tags": (await publicTags(db)).some((tag) => tag.slug === post.tag),
+        }));
+        const wrong = Object.entries(seen).find(([, found]) => found !== listed);
+        if (wrong) return `${post.writer}'s public post is ${listed ? "missing from" : "in"} the ${wrong[0]}`;
+      }
+    }
+  });
+  await check("a visitor opens B's public post by its link", async () => {
+    return (await as({}, (db) => findReachable(db, ofB))) ? undefined : "its link did not find it";
   });
 }
 

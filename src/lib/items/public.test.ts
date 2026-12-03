@@ -8,9 +8,9 @@ import { findByKey, findReachable, listPublicItems, listed, publicTag, publicTag
 
 // The public queries, run against a stand-in database that records the SQL
 // each one sends and finds nothing. What is checked is what each asks the
-// database for: the condition on `visibility` that keeps private and
-// unlisted items off the public site. Journey 9 (e2e/public-site.spec.ts)
-// checks the same against real items.
+// database for: the conditions on `visibility` and the owner that keep private,
+// unlisted and other writers' items off the public site. src/db/listings.test.ts
+// and journey 9 (e2e/public-site.spec.ts) check them against real items.
 
 type Sent = { sql: string; params: unknown[] };
 
@@ -23,6 +23,8 @@ function recordingDb(): { db: Db; sent: Sent[] } {
   return { db: db as unknown as Db, sent };
 }
 
+const LISTED = `"item"."visibility" = $1 and "item"."owner_id" = (select selah.site_owner())`;
+
 const toQuery = (condition: ReturnType<typeof listed>) => new PgDialect().sqlToQuery(condition);
 
 // The queries that read `item` rows to show, as opposed to the passages and
@@ -30,15 +32,15 @@ const toQuery = (condition: ReturnType<typeof listed>) => new PgDialect().sqlToQ
 const itemQueries = (sent: Sent[]) => sent.filter((query) => /from "item"/.test(query.sql));
 
 describe("listed", () => {
-  it("is public items only", () => {
+  it("is the site owner's public items only", () => {
     const { sql, params } = toQuery(listed());
-    expect(sql).toBe(`"item"."visibility" = $1`);
+    expect(sql).toBe(`(${LISTED})`);
     expect(params).toEqual(["public"]);
   });
 
-  it("stays public items only when narrowed to a tag or a passage", () => {
+  it("stays so when narrowed to a tag or a passage", () => {
     const { sql, params } = toQuery(listed({ tag: "grace", ranges: [{ start: 45008001, end: 45008039 }] }));
-    expect(sql).toMatch(/^\("item"\."visibility" = \$1 and exists /);
+    expect(sql.startsWith(`(${LISTED} and exists `)).toBe(true);
     expect(params[0]).toBe("public");
     expect(params).toContain("grace");
     expect(sql).toContain(`int4range("item_passage"."verse_start", "item_passage"."verse_end", '[]') &&`);
@@ -66,7 +68,7 @@ describe("listPublicItems", () => {
     ["the front page", {}],
     ["a tag", { tag: "grace" }],
     ["a passage", { ranges: [{ start: 45008001, end: 45008039 }] }],
-  ])("asks only for public items on %s, newest published first", async (_name, filter) => {
+  ])("asks only for the owner's public items on %s, newest published first", async (_name, filter) => {
     const { db, sent } = recordingDb();
     expect(await listPublicItems(db, filter, { limit: 10, offset: 20 })).toEqual({
       items: [],
@@ -75,7 +77,7 @@ describe("listPublicItems", () => {
     const queries = itemQueries(sent);
     expect(queries).toHaveLength(2);
     for (const query of queries) {
-      expect(query.sql).toMatch(/ where \(?"item"\."visibility" = \$1/);
+      expect(query.sql).toContain(` where (${LISTED}`);
       expect(query.params[0]).toBe("public");
       expect(query.params).not.toContain("unlisted");
       expect(query.params).not.toContain("private");
@@ -138,18 +140,18 @@ describe("findReachable", () => {
 });
 
 describe("tags", () => {
-  it("names a tag only while a public item has it", async () => {
+  it("names a tag only while a listed item has it", async () => {
     const { db, sent } = recordingDb();
     expect(await publicTag(db, "grace")).toBeUndefined();
-    expect(sent[0].sql).toContain(`"item"."visibility" = $`);
+    expect(sent[0].sql).toContain(`"item"."owner_id" = (select selah.site_owner())`);
     expect(sent[0].params).toContain("public");
     expect(sent[0].params).not.toContain("unlisted");
   });
 
-  it("lists the tags of public items only", async () => {
+  it("lists the tags of listed items only", async () => {
     const { db, sent } = recordingDb();
     expect(await publicTags(db)).toEqual([]);
-    expect(sent[0].sql).toContain(`where "item"."visibility" = $1`);
+    expect(sent[0].sql).toContain(`where (${LISTED})`);
     expect(sent[0].params).toEqual(["public"]);
   });
 });

@@ -68,7 +68,7 @@ describe.skipIf(!ADMIN_URL)("the pilot's database checks", { timeout: SLOW }, ()
   it("pass on a database set up as the runbook has it, and keep nothing", async () => {
     const results = await check();
     expect(problems(results)).toEqual([]);
-    expect(results.filter((result) => result.status === "pending")).toHaveLength(2);
+    expect(results.filter((result) => result.status === "pending")).toHaveLength(1);
     expect(problems(await auditDatabase(admin.db))).toEqual([]);
     const [left] = await admin.sql`select (select count(*) from item) + (select count(*) from tag)
       + (select count(*) from item_share) as n`;
@@ -90,6 +90,28 @@ describe.skipIf(!ADMIN_URL)("the pilot's database checks", { timeout: SLOW }, ()
       expect(problems(await check()).join("\n")).toContain(expected);
     } finally {
       await admin.db.execute(sql.raw("drop policy weak on public.item"));
+    }
+  });
+
+  it("pass with no site owner, saying the listings are empty", async () => {
+    await admin.sql`update "user" set role = 'member' where id = ${users[0]}`;
+    try {
+      const results = await check();
+      expect(problems(results)).toEqual([]);
+      expect(results.filter((result) => result.status === "skip").map((r) => r.name)).toContain("the install has a site owner");
+    } finally {
+      await admin.sql`update "user" set role = 'owner' where id = ${users[0]}`;
+    }
+  });
+
+  it("fail when the listings would hold another writer's posts", async () => {
+    const [original] = await admin.sql`select pg_get_functiondef('selah.site_owner()'::regprocedure) as body`;
+    await admin.sql.unsafe(`create or replace function selah.site_owner() returns uuid
+      language sql stable security definer set search_path = '' as $$ select '${users[1]}'::uuid $$`);
+    try {
+      expect(problems(await check()).join("\n")).toContain("public post is");
+    } finally {
+      await admin.sql.unsafe(original.body);
     }
   });
 

@@ -9,6 +9,7 @@ import { getOwner } from "@/lib/auth/owner";
 import { requestDb } from "@/lib/auth/viewer";
 import { normalizeRanges } from "@/lib/bible/ranges";
 import { formatReference } from "@/lib/bible/reference";
+import { isSiteOwners } from "@/lib/items/public";
 import { getItem } from "@/lib/items/queries";
 import { editItemPath } from "@/lib/items-url";
 import { entryDescription, permalinkKey, publicEntries, resolvePermalink } from "@/lib/public-feed";
@@ -37,7 +38,9 @@ const load = cache(async (segment: string) => {
   const [entry] = await publicEntries(db, [found.item]);
   // Whoever else is signed in is a visitor here.
   const mine = owner ? (await getItem(db, { ownerId: owner.id, id: found.item.id })) !== undefined : false;
-  return { ...found, entry, mine };
+  // Another writer's post is not in the owner's tag and passage listings.
+  const listable = await isSiteOwners(db, found.item.id);
+  return { ...found, entry, mine, listable };
 });
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
@@ -73,16 +76,18 @@ const link =
   "rounded-sm underline underline-offset-4 hover:text-stone-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-500 dark:hover:text-stone-100";
 
 // One item on a page of its own, whatever its kind: a public or unlisted
-// item for anyone, and a private one for the owner only (anyone else is
-// told there is no such page). See src/lib/public-url.ts for the address.
+// item for anyone, and a private one for its writer only (anyone else is
+// told there is no such page). It names no writer. Only the site owner's
+// posts link on to the tag and passage listings, which hold no one else's.
+// See src/lib/public-url.ts for the address.
 export default async function PermalinkPage({ params }: Props) {
   const loaded = await load((await params).slug);
   if (!loaded) notFound();
-  const { entry, mine, canonical } = loaded;
+  const { entry, mine, listable, canonical } = loaded;
   const { item } = entry;
   if (!canonical) permanentRedirect(permalinkPath(item));
   const titled = item.kind === "reflection" && item.title;
-  const passages = normalizeRanges(item.passages).slice(0, 6);
+  const passages = listable ? normalizeRanges(item.passages).slice(0, 6) : [];
 
   return (
     <>
@@ -93,7 +98,7 @@ export default async function PermalinkPage({ params }: Props) {
           <FeedItem
             entry={entry}
             headingLevel={1}
-            tagHref={(slug) => tagPath(slug)}
+            tagHref={listable ? (slug) => tagPath(slug) : undefined}
             status={
               mine && (
                 <>
