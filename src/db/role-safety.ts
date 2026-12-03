@@ -23,7 +23,7 @@ export class UnsafeDatabaseRoleError extends Error {
 const APP_ROLES = ["selah_anon", "selah_user", "selah_auth", "selah_config", "selah_admin", "selah_job"];
 
 const APP_FUNCTIONS = [
-  "selah.enter_viewer(uuid, text)",
+  "selah.enter_viewer(uuid, text, uuid)",
   "selah.resolve_identity(text, text)",
   "selah.enter_service(text, uuid)",
   "selah.is_active_owner(uuid)",

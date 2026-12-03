@@ -15,6 +15,7 @@ import { tagSlug } from "@/lib/items/tags";
 //   /items?visibility=public   ... this visible
 //   /items/<id>                an item, as a post links to it (see below)
 //   /items/<id>/edit           the editor of a reflection or a note
+//   /shared/<id>               an item shared with the signed-in reader by name
 //   /write                     a new reflection, in the editor
 //   /write?kind=note           a new note
 //   /write?kind=note&v=john-3.16&tr=kjv&back=/read/john-3?v=john-3.16
@@ -75,6 +76,10 @@ export function itemsPath({ kind, tag, page = 1, q, passage, color, visibility, 
 }
 
 export const editItemPath = (id: string) => `/items/${id}/edit`;
+
+// Where a reader an item is shared with by name reads it. Its owner is sent
+// on to the editor; anyone else it is not shared with finds nothing.
+export const sharedItemPath = (id: string) => `/shared/${id}`;
 
 // Where a post links to another of the owner's items ("My content" in the
 // editor inserts it). One stable address whatever the item's permalink

@@ -14,7 +14,7 @@ import { inviteCodeHash } from "../src/lib/identity/invite-code";
 import { ACCEPTED_ALGORITHMS, type VerifiedIdentity } from "../src/lib/identity/verify";
 import { findReachable, listPublicItems, publicTag, publicTags } from "../src/lib/items/public";
 import { createItem, deleteItem, loadItems, updateItem, type ItemVisibility } from "../src/lib/items/queries";
-import { grantShare, listShares, revokeShare } from "../src/lib/items/shares";
+import { grantShare, listShares, readShared, revokeShare } from "../src/lib/items/shares";
 import { itemKey } from "../src/lib/public-url";
 import { handleError, normalizeHandle, titleError } from "../src/lib/settings/validate";
 import { createInvite } from "./invites";
@@ -87,7 +87,7 @@ export function checkEnvironment(env: Record<string, string | undefined>): Resul
 // --- The database, as the app's login ---
 
 type Transaction = Parameters<Parameters<Db["transaction"]>[0]>[0];
-type As = { userId?: string; linkKey?: string };
+type As = { userId?: string; linkKey?: string; sharedItem?: string };
 
 class RollBack extends Error {}
 
@@ -98,11 +98,13 @@ class RollBack extends Error {}
 // statement leaves the transaction usable.
 const actingIn =
   (outer: Transaction) =>
-  <T>({ userId, linkKey }: As, work: (db: Transaction) => Promise<T>): Promise<T> =>
+  <T>({ userId, linkKey, sharedItem }: As, work: (db: Transaction) => Promise<T>): Promise<T> =>
     outer.transaction(async (tx) => {
       await tx.execute(sql`select set_config('role', 'none', true), set_config('selah.user_id', '', true),
-        set_config('selah.link_key', '', true)`);
-      await tx.execute(sql`select selah.enter_viewer(${userId ?? null}::uuid, ${linkKey ?? null}::text)`);
+        set_config('selah.link_key', '', true), set_config('selah.shared_item', '', true)`);
+      await tx.execute(
+        sql`select selah.enter_viewer(${userId ?? null}::uuid, ${linkKey ?? null}::text, ${sharedItem ?? null}::uuid)`,
+      );
       return work(tx);
     });
 
@@ -131,13 +133,7 @@ const HIDDEN_FROM_VISITORS = [
 ];
 
 // What the pilot still has to check once the owner has decided: never a pass.
-export const PENDING: readonly Result[] = [
-  {
-    status: "pending",
-    name: "a named recipient reads what was shared, and loses it on revocation (pages, /items/<id>, OG image, cached copies)",
-    detail: "waits on whether a recipient sees later edits; today a share gives its recipient nothing",
-  },
-];
+export const PENDING: readonly Result[] = [];
 
 export type DatabaseCheck = {
   // SELAH_APP_DATABASE_URL.
@@ -322,8 +318,10 @@ async function isolation(
     refused(() => as(VISITOR, (db) => db.execute(sql`update item set title = 'x' where id = ${ids.public}`))),
   );
 
-  // Sharing is off: the database records a share, and it opens nothing yet.
+  // Named readers: a share opens the item, read only and as it is saved, on
+  // the reading page alone, until it is revoked.
   const [, handleB] = handles;
+  const READING: As = { userId: b, sharedItem: ids.private };
   await check("B cannot share or unshare A's draft", async () => {
     if (await as(B, (db) => grantShare(db, ids.private, handles[0]))) return "B shared it";
     if (await as(B, (db) => revokeShare(db, ids.private, handleB))) return "B unshared it";
@@ -335,15 +333,34 @@ async function isolation(
       ),
     ),
   );
-  await check("A can record a share with B, which gives B no access yet", async () => {
+  await check("before a share, B cannot read A's draft on the reading page", async () =>
+    (await sees(READING, ids.private)) === "0,0,0" ? undefined : "B read it",
+  );
+  await check("A can share with B, which gives B no access anywhere but the reading page", async () => {
     if (!(await as(A, (db) => grantShare(db, ids.private, handleB)))) return "the share was refused";
     const listed = await as(A, (db) => listShares(db, ids.private));
     if (listed.map((share) => share.handle).join() !== handleB) return "the share is not listed for A";
     return expect(B, ids.private, false);
   });
-  await check("A can revoke the share", async () => {
+  await check("B reads A's latest save on the reading page, with its passages and without its tags", async () => {
+    const text = `Saved again ${mark}`;
+    await as(A, (db) => updateItem(db, { ownerId: a, id: ids.private }, { markdown: text }));
+    const seen = await sees(READING, ids.private);
+    if (seen !== "1,1,0") return `saw item, passages, tags = ${seen}, not 1,1,0`;
+    const read = await as(READING, (db) => readShared(db, ids.private));
+    return read?.markdown === text ? undefined : "B did not read the latest save";
+  });
+  await check("B cannot change A's shared draft", async () => {
+    const changed = await as(READING, (db) =>
+      db.execute(sql`update item set markdown = 'changed by B' where id = ${ids.private} returning id`),
+    );
+    if (changed.length > 0) return "B changed it";
+    if (await as(READING, (db) => deleteItem(db, { ownerId: a, id: ids.private }))) return "B deleted it";
+  });
+  await check("A can revoke the share, and B reads nothing of it on the next query", async () => {
     if (!(await as(A, (db) => revokeShare(db, ids.private, handleB)))) return "the revocation was refused";
     if ((await as(A, (db) => listShares(db, ids.private))).length > 0) return "the share is still listed";
+    if ((await sees(READING, ids.private)) !== "0,0,0") return "B still reads it on the reading page";
     return expect(B, ids.private, false);
   });
 }

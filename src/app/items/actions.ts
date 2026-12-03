@@ -26,6 +26,7 @@ import {
   validateNotePost,
   type ContentField,
 } from "@/lib/items/validate";
+import { grantShare, listShares, revokeShare } from "@/lib/items/shares";
 import { findUncredited, type UncreditedMatch } from "@/lib/items/uncredited";
 import type { Errors } from "@/lib/settings/validate";
 
@@ -301,4 +302,52 @@ export async function deleteItemAction(form: FormData): Promise<void> {
   if (UUID.test(id)) await deleteItem(ownerDb(owner), { ownerId: owner.id, id });
   revalidateItems();
   redirect(itemsPath());
+}
+
+export type SharesResult =
+  | { ok: true; handles: string[] }
+  | { ok: false; formError: string; handles?: string[] };
+
+const NOT_SHARED =
+  "No one you can share with has that handle. Check it is exactly the one they gave you.";
+
+// Who a reflection or a note is shared with by name, for the editor's
+// "Share". The database answers for its owner only, and with handles only.
+async function sharesOf(owner: Owner, id: string): Promise<string[]> {
+  return (await listShares(ownerDb(owner), id)).map((share) => share.handle);
+}
+
+export async function listSharesAction(input: { id: string }): Promise<SharesResult> {
+  const owner = await requireOwner();
+  const id = input?.id;
+  if (typeof id !== "string" || !UUID.test(id)) return { ok: false, formError: GONE };
+  return { ok: true, handles: await sharesOf(owner, id) };
+}
+
+// Lets the user of this exact handle read the item, read only, as it is
+// saved from now on, until the share is taken back. It does not publish it.
+export async function shareItemAction(input: { id: string; handle: string }): Promise<SharesResult> {
+  const owner = await requireOwner();
+  const { id, handle } = input ?? {};
+  if (typeof id !== "string" || !UUID.test(id) || typeof handle !== "string") {
+    return { ok: false, formError: GONE };
+  }
+  const db = ownerDb(owner);
+  const existing = await getItem(db, { ownerId: owner.id, id });
+  if (!existing || existing.kind === "highlight") return { ok: false, formError: GONE };
+  if (!(await grantShare(db, id, handle))) {
+    return { ok: false, formError: NOT_SHARED, handles: await sharesOf(owner, id) };
+  }
+  return { ok: true, handles: await sharesOf(owner, id) };
+}
+
+// Takes a share back: the reader's next request finds nothing.
+export async function unshareItemAction(input: { id: string; handle: string }): Promise<SharesResult> {
+  const owner = await requireOwner();
+  const { id, handle } = input ?? {};
+  if (typeof id !== "string" || !UUID.test(id) || typeof handle !== "string") {
+    return { ok: false, formError: GONE };
+  }
+  await revokeShare(ownerDb(owner), id, handle);
+  return { ok: true, handles: await sharesOf(owner, id) };
 }

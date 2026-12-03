@@ -18,6 +18,7 @@ What reads as whom:
 | :--- | :--- |
 | Front page, tag and passage pages, feeds, sitemap, Open Graph images, reader, Bible search, study panel, footer, site title | anonymous, whoever is asking |
 | A permalink and its image, `/items/<id>` | the signed-in user or anonymous, with that item's link key |
+| `/shared/<id>`, an item shared with the reader by name | the signed-in user, with that item as the one a share may open |
 | My items, highlights, editor and its routes, saving and publishing, export, embedding a saved post | the signed-in user |
 | Who a session is for, ending one, whether there is an owner, creating the owner, accepting an invite | `selah_app` calling one function |
 | Password and emailed-link sign-in | `selah_auth` |
@@ -41,6 +42,7 @@ What reads as whom:
 - **`selah_app` itself** may enter any viewer or service: its password is as sensitive as the data. `selah_auth` reads the owner's password hash, `selah_config` the sealed AI keys.
 - **`selah.create_owner`** can be called by `selah_app` while there is no owner; the setup token is checked by the app. Afterwards it does nothing.
 - **`selah.accept_invite`** makes a user for whoever calls it with the code of an open invite and the identity and email address it is for, which the app must have verified. `selah.end_session` signs anyone out whose session id it is given.
+- **`selah.enter_viewer(user, null, item)`** opens one item to a user it is shared with, for the transaction. Like the rest of `enter_viewer`, only `selah_app` calls it, and the share row decides.
 - **Definer functions** (`grant_share`, `item_shares`, `revoke_share`, `is_active_user`, `resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`, `site_owner`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
 - **Ask's saved answers and the daily count** are the install's, not a user's, and only the owner reaches them.
 - **The check is made once** per process. A role widened later is noticed at the next start.
@@ -50,7 +52,7 @@ What reads as whom:
 | Role | Logs in | What it can do |
 | :--- | :-: | :--- |
 | The migrating role (`selah` on Compose, `postgres` on Supabase) | yes | Everything: migrations, imports, seeding, binding identities. The app refuses to run as it. |
-| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call eleven `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
+| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call twelve `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
 | `selah_user` | no | A signed-in user: what the policies below allow, for the user in `selah.user_id`. |
 | `selah_anon` | no | Anyone else: public items, reference text, the site's title. |
 | `selah_auth` | no | Local sign-in: reads the owner's email, password hash and session version (not once disabled); keeps sign-in link tokens. |
@@ -67,8 +69,10 @@ The roles are cluster-wide. The migration creates them only when they are missin
 | Read | Owner | Recipient of a share | Another user | Anonymous | Anonymous with the item's link |
 | :--- | :-: | :-: | :-: | :-: | :-: |
 | A private item, its passages and tags | yes | no | no | no | no |
-| A private item shared with the recipient | yes | **not yet** | no | no | no |
-| The same item after the share is revoked | yes | no | no | no | no |
+| A private item shared with the recipient, on `/shared/<id>`: as saved now, and its passages | yes | yes | no | no | no |
+| The same item anywhere else (lists, search, export, feeds, permalink, `/items/<id>`, editor) | yes | no | no | no | no |
+| The same item's tags and embedding | yes | no | no | no | no |
+| The same item after the share is revoked, or once the recipient is disabled | yes | no | no | no | no |
 | An unlisted item | yes | no | only with its link | no | **its own key only** |
 | A public item | yes | yes | yes | yes | yes |
 | An item's embedding | yes | no | no | no | no |
@@ -83,21 +87,39 @@ No one, the owner included, can change an item's `id`, `owner_id`, `kind` or `cr
 How the policies are built:
 
 - **Default deny.** Every table in `public` has RLS enabled and forced, and no privilege for `PUBLIC` or the Selah roles except those granted in 0011. A table added later without RLS fails the tests.
-- **Children follow the item.** `item_passage` and `item_tag` are visible when their item is, by asking `item` (whose own policies then apply).
+- **Children follow the item.** `item_passage` and `item_tag` are visible when their item is, by asking `item` (whose own policies then apply), except that a share opens no tags.
 - **Shares** are rows in `item_share`, separate from `visibility`. Its policies use only the row's own columns, since a lookup of `item` there would recurse through `item`'s share policy. The foreign key on `(item_id, owner_id)` is what ties `owner_id` to the item's real owner.
+- **Shares open one item per transaction.** `selah.enter_viewer(user, null, item)` records the item a signed-in reader came to read (`selah.shared_item()`), and `item_shared` lets them read it while a share names them. Only `/shared/<id>` passes one, so no other query of theirs, however it is filtered, can reach a shared item.
 - **Unlisted links**: the visitor's link key (the 12 hex digits of the permalink) is set for the transaction, and the policy matches it against the item's id, so old links keep working without a privileged lookup.
 - **Immutable ownership**: `INSERT` on `item` is table-wide (Drizzle names every column), with the policy pinning `owner_id` to the viewer; `UPDATE` is granted column by column.
 
 ## Sharing with named users
 
-**Off.** The database can hold a share, which gives its recipient nothing: no policy lets them read the item (0014 drops 0011's `item_shared`, which gave the live text), no page or action makes one, and no route opens one (`reachable()` in `src/lib/items/public.ts`). When a recipient sees a writer's later edits is the owner's to decide first.
+**On, read only, as edits are saved.** The owner decided that a named reader reads the item as it is saved, autosaves included, while the share lasts. There are no snapshots: every save of the writer's is what the reader sees on their next request, and nothing once it is revoked.
 
-- **Handles.** Each user has one (`user.handle`), unique, which nothing in the app changes: the one chosen at setup or in the invite, or one made up. Never from the email address. A user can read only their own.
-- **Granting** is `selah.grant_share(item, handle)`, for the item's owner. The handle must be exact. The answer is yes or no, and the same "no" for an unknown handle, a disabled user, oneself and someone else's item, so nothing lists users or tells them apart. Someone who can sign in can still find out that a handle they guess exists, by sharing an item of their own with it.
+- **Handles.** Each user has one (`user.handle`), unique, which nothing in the app changes: the one chosen at setup or in the invite, or one made up. Never from the email address. A user can read only their own; the editor's "Share" shows it to them, to give to others.
+- **Granting** is `selah.grant_share(item, handle)`, for the item's owner, from "Share" in the editor of a reflection or a note. The handle must be exact. The answer is yes or no, and the same "no" for an unknown handle, a disabled user, oneself and someone else's item, so nothing lists users or tells them apart. Someone who can sign in can still find out that a handle they guess exists, by sharing an item of their own with it.
 - **Listing and revoking** (`selah.item_shares`, `selah.revoke_share`) are the item's owner's too, and give handles only. Disabled recipients are listed, so that they can be taken off.
-- **No viewer can insert a share row**, with any id.
-- **Disabled users** get no query at all: `selah.enter_viewer` refuses them, besides their sessions not resolving.
-- **Unpublishing** an item to private does not revoke its shares; they are separate.
+- **No viewer can insert a share row**, with any id, and no policy lets a recipient write the item, its passages, its tags or its share.
+- **Reading** is `/shared/<id>` (`src/app/shared/[id]/page.tsx`), signed in. It runs as the reader with `sharedItem` (`src/db/viewer.ts`), the only handle that sets `selah.shared_item`. Its owner is sent to the editor; anyone else, signed in or not shared with, is told there is no such page; anyone signed out is sent to sign in. It tells the reader plainly that they see later changes, autosaves included, until the share is taken back. A page already open does not change until it is loaded again.
+- **What the reader gets**, row by row:
+
+  | Row | On `/shared/<id>` | Why |
+  | :--- | :-: | :--- |
+  | `item`: title, text, kind, dates, the note and color of a highlight | yes | what is read; dates as the public permalink prints them, and "last saved" |
+  | `item_passage` | yes | the verses it is written on, which it prints |
+  | Bible text, translations, commentary | yes | as for anyone |
+  | `item_tag`, `tag` | **no** | how the writer files their writing; not needed to read it (`child_read` on `item_tag` leaves out the shared item) |
+  | `item_embedding` | no | the owner's alone |
+  | `item_share`, the reader's own rows | yes | what `item_shared` asks; it names the item and its owner's id, no handle or email |
+  | The writer's `user` row, handle or email | no | not shown; the reader knows who sent the link |
+  | Visibility, "Edit", save state | not shown | the writer's controls |
+
+- **Disabled users** get no query at all: `selah.enter_viewer` refuses them, besides their sessions not resolving. A share kept for a disabled recipient opens nothing until they are enabled again.
+- **Unpublishing** an item to private does not revoke its shares; they are separate. **Sharing** does not publish: the item stays private to everyone else, and in no feed, search, sitemap, list or export of anyone else's.
+- **Caching.** `/shared/<id>` is rendered per request as `private, no-cache, no-store` ([browser-isolation.md](browser-isolation.md#caches)), page and router data alike, and has no image. No server cache holds it.
+- **Installs.** "Share" is in the editor of a hosted install only (`SELAH_HOSTED=1`), where there is more than one person. A single-owner Docker Compose install has no one to share with, and its editor is as it was.
+- **Not included:** sharing a highlight from the reader, a list of what is shared with the reader (they open the link they were sent), groups, and notifying anyone.
 
 Public and unlisted posts have no published copy: an autosave of one is what visitors see next.
 
@@ -142,7 +164,7 @@ RLS contains a forgotten `WHERE` or a wrong id. It does not contain arbitrary SQ
 `src/db/authorization.test.ts` runs against a real Postgres, as real roles:
 
 - the allow/deny matrix above (`src/db/testing/matrix.ts`), through the app's own query functions, after migrating from empty as a superuser (Compose) and as a `CREATEROLE BYPASSRLS` role that is not a superuser (Supabase's `postgres`);
-- the same matrix against 22 deliberately weakened copies of the policies and grants, each of which it must catch;
+- the same matrix against 26 deliberately weakened copies of the policies and grants, each of which it must catch (among them a share that opens its item on every route, an item opened by naming it without a share, a share that shows tags, and a share that lets its recipient write);
 - upgrades from migration 0010 with existing writing: every row unchanged, the migrating role still working, as a superuser and as a table owner that cannot bypass RLS;
 - the catalog: forced RLS on every table, the exact table and column privileges, who may call each `selah` function, role attributes and memberships;
 - pooled connections after a commit, a thrown error, a refused query and a leaked `SET`, and 60 concurrent viewers on one pool;

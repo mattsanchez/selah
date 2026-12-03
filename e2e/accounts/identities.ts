@@ -92,6 +92,13 @@ export function shareWith(id: string, owner: Person, recipient: Person): Promise
   });
 }
 
+// The share taken back, as selah.revoke_share() does.
+export function unshareWith(id: string, recipient: Person): Promise<void> {
+  return withSql(async (sql) => {
+    await sql`delete from item_share where item_id = ${id} and recipient_id = ${recipient.id}`;
+  });
+}
+
 // Whose items have this text anywhere in them, as emails.
 export function authorsOf(text: string): Promise<string[]> {
   return withSql(async (sql) => {

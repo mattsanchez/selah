@@ -30,8 +30,10 @@ declare const resolved: unique symbol;
 export type ResolvedUserId = string & { readonly [resolved]: true };
 
 export type Viewer =
-  // A signed-in user. `linkKey` too when they followed a link to an unlisted item.
-  | { kind: "user"; userId: ResolvedUserId; linkKey?: string }
+  // A signed-in user. `linkKey` too when they followed a link to an unlisted
+  // item, or else `sharedItem` on the page that reads an item shared with them
+  // by name (src/app/shared/[id]/page.tsx), and nowhere else.
+  | { kind: "user"; userId: ResolvedUserId; linkKey?: string; sharedItem?: string }
   // Anyone else: public items only, plus the one unlisted item whose link key
   // they came with.
   | { kind: "anonymous"; linkKey?: string };
@@ -90,11 +92,18 @@ export class ViewerError extends Error {
   name = "ViewerError";
 }
 
-function viewerParameters(viewer: Viewer): { userId: string | null; linkKey: string | null } {
+type ViewerParameters = { userId: string | null; linkKey: string | null; sharedItem: string | null };
+
+function viewerParameters(viewer: Viewer): ViewerParameters {
   const linkKey = viewer.linkKey ?? null;
   if (linkKey !== null && !LINK_KEY.test(linkKey)) throw new ViewerError("Not a link key");
-  if (viewer.kind === "anonymous") return { userId: null, linkKey };
-  if (viewer.kind === "user" && UUID.test(viewer.userId)) return { userId: viewer.userId, linkKey };
+  if (viewer.kind === "anonymous") {
+    if ("sharedItem" in viewer) throw new ViewerError("A shared item is read signed in");
+    return { userId: null, linkKey, sharedItem: null };
+  }
+  const sharedItem = viewer.sharedItem ?? null;
+  if (sharedItem !== null && (!UUID.test(sharedItem) || linkKey !== null)) throw new ViewerError("Not a shared item");
+  if (viewer.kind === "user" && UUID.test(viewer.userId)) return { userId: viewer.userId, linkKey, sharedItem };
   throw new ViewerError("Not a viewer");
 }
 
@@ -113,7 +122,8 @@ type Query = { text: string; params: (string | null)[] };
 // happen, the next unit of work starts clean, and selah.enter_viewer and
 // selah.enter_service still refuse a connection that is not.
 const CLEAN =
-  "select set_config('role', 'none', false), set_config('selah.user_id', '', false), set_config('selah.link_key', '', false)";
+  "select set_config('role', 'none', false), set_config('selah.user_id', '', false), set_config('selah.link_key', '', false), " +
+  "set_config('selah.shared_item', '', false)";
 
 type Values = Parameters<postgres.TransactionSql["unsafe"]>[1];
 type Options = Parameters<postgres.TransactionSql["unsafe"]>[2];
@@ -158,10 +168,10 @@ const always = async () => {};
 
 // `pool`, as `viewer`. `pool` must be logged in as `selah_app`.
 export function viewerDb(pool: Db, viewer: Viewer, ready = always): Db {
-  const { userId, linkKey } = viewerParameters(viewer);
+  const { userId, linkKey, sharedItem } = viewerParameters(viewer);
   return scopedDb(
     pool,
-    { text: "select selah.enter_viewer($1::uuid, $2::text)", params: [userId, linkKey] },
+    { text: "select selah.enter_viewer($1::uuid, $2::text, $3::uuid)", params: [userId, linkKey, sharedItem] },
     ready,
   );
 }
