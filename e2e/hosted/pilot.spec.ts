@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { expect, test } from "@playwright/test";
@@ -81,6 +82,25 @@ test.describe("the pilot's smoke checks", () => {
     const unverified = await pilot({ ...RUNTIME, NODE_EXTRA_CA_CERTS: "" }, "check", "--users", users);
     expect(unverified.code).toBe(1);
     expect(unverified.output).toMatch(/certificate/i);
+
+    // As on Vercel: the authority in a variable, and no file.
+    const given = (name: string) => ({
+      ...RUNTIME,
+      NODE_EXTRA_CA_CERTS: "",
+      SELAH_DATABASE_CA: readFileSync(path.join(DIRECTORY, name), "utf8"),
+    });
+    expect(await passes(given("ca.crt"), "check", "--users", users)).toContain("sslmode=verify-full");
+
+    // The variable is the only authority trusted, even beside the right file.
+    const wrong = await pilot({ ...given("other-ca.crt"), NODE_EXTRA_CA_CERTS: RUNTIME.NODE_EXTRA_CA_CERTS }, "check", "--users", users);
+    expect(wrong.code).toBe(1);
+    expect(wrong.output).toMatch(/certificate/i);
+
+    // The server's certificate is for "localhost", not for its address.
+    const address = DB.app.replace("@localhost:", "@127.0.0.1:");
+    const misnamed = await pilot({ ...given("ca.crt"), SELAH_APP_DATABASE_URL: address }, "check", "--users", users);
+    expect(misnamed.code).toBe(1);
+    expect(misnamed.output).toMatch(/altnames/);
 
     // And the migrating login is not accepted beside the app's.
     const both = await pilot({ ...RUNTIME, DATABASE_URL: DB.migrator }, "check", "--users", users);

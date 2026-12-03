@@ -9,6 +9,7 @@ import { site, user } from "../src/db/schema";
 import { bibleFixtureStep } from "../src/db/seed/bible";
 import { acceptInvite, loginDb, viewerDb, type ResolvedUserId } from "../src/db/viewer";
 import { DEFAULT_TRANSLATION_ID } from "../src/lib/bible/import/sources";
+import { databaseTls } from "../src/lib/database-tls";
 import { hostedProblems, socialSignIn, type SignInProvider } from "../src/lib/env";
 import { inviteCodeHash } from "../src/lib/identity/invite-code";
 import { ACCEPTED_ALGORITHMS, type VerifiedIdentity } from "../src/lib/identity/verify";
@@ -149,7 +150,13 @@ export type DatabaseCheck = {
 export async function checkDatabase({ url, users: [a, b] }: DatabaseCheck): Promise<Result[]> {
   const { results, add, check } = checklist();
   if (a === b) return [{ status: "fail", name: "two test identities", detail: "the same user was named twice" }];
-  const { db, client } = createDb(url, { max: 1, connect_timeout: 15 });
+  let tls: ReturnType<typeof databaseTls>;
+  try {
+    tls = databaseTls(url);
+  } catch (error) {
+    return [{ status: "fail", name: "the database's certificate authority", detail: reason(error) }];
+  }
+  const { db, client } = createDb(url, { ...tls, max: 1, connect_timeout: 15 });
   try {
     let problems: string[];
     try {

@@ -69,6 +69,9 @@ describe("hostedProblems", () => {
       ["AI_PROVIDER", ""],
       ["DATABASE_URL", "postgres://postgres:p@db/postgres"],
       ["SELAH_APP_DATABASE_URL", "postgres://selah_app:p@db/postgres?sslmode=require"],
+      // postgres.js would take the last.
+      ["SELAH_APP_DATABASE_URL", "postgres://selah_app:p@db/postgres?sslmode=verify-full&sslmode=disable"],
+      ["SELAH_DATABASE_CA", "/path/to/ca.crt"],
     ]) {
       const problems = hostedProblems({ ...good, [key]: value });
       expect(problems).toHaveLength(1);

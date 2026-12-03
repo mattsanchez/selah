@@ -24,6 +24,7 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `DATABASE_URL`: the migrating role, `postgres` | for the command at hand | **never** | |
 | `SELAH_APP_DATABASE_URL`: `selah_app` | for `pnpm pilot check` | yes, Sensitive | the role's password |
 | `SELAH_SECRET` | | yes, Sensitive | |
+| `SELAH_DATABASE_CA`: the project's CA certificate, as PEM text. Public, not a secret | for `pnpm pilot check` | yes | where it is downloaded |
 | `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER` | for invites and checks | yes | |
 | `SELAH_URL`, `SELAH_HOSTED=1`, `AI_PROVIDER=none` | for invites and checks | yes | |
 | The OAuth client's secret | | | provider settings only |
@@ -103,7 +104,7 @@ pnpm e2e:hosted                           # E2E_PORT=4300 if 3010 to 3015 are ta
 ```
 
 The [hosted harness](social-sign-in.md#tests) builds the app and serves it hosted over HTTPS, against Postgres with verified TLS and Supabase's Auth server (GoTrue v2.199.0), with only GitHub made up. It seeds with the same code as `pnpm pilot seed`.
-`e2e/hosted/pilot.spec.ts` runs `env`, `auth`, `site`, `audit`, `storage` and `check` there as an operator would. Its two users are enrolled through invites and GoTrue. It also shows that `check` fails without the certificate authority, with the migrating login beside the app's, and `auth` against the wrong provider.
+`e2e/hosted/pilot.spec.ts` runs `env`, `auth`, `site`, `audit`, `storage` and `check` there as an operator would. Its two users are enrolled through invites and GoTrue. It also shows that `check` passes with the authority in `SELAH_DATABASE_CA` alone, and fails without it, with another one, at a host the certificate does not name, with the migrating login beside the app's, and `auth` against the wrong provider.
 `src/db/pilot.test.ts` (part of `pnpm test:authz`) shows that `check` fails when a policy lets B read or change A's posts, a share opens one off the reading page, or a share lets B change it.
 
 Not rehearsed: Google (the harness has no stand-in for it), a pooler, Vercel.
@@ -143,18 +144,35 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
    ```
    The seed is required: a hosted install has no setup screen, and accepting an invite makes no site row.
 6. **Set up sign-in**: the [project settings](social-sign-in.md#configuration), with the [provider's](#provider-specific-settings). The hook comes after migrating. The redirect allowlist and Site URL need the site's address, so settle the production domain first.
-7. **Set up Vercel**: Production environment only, with the [variables above](#who-holds-which-secret) plus the CA certificate. Choose the [function region](https://vercel.com/docs/functions/configuring-functions/region) nearest the database; the default is `iad1`, and each query costs [several round trips](authorization.md#status-enforced). The build is the ordinary `pnpm build`. Check the plan's terms allow this use.
-   - **The CA certificate is the least certain step.** Locally it is `NODE_EXTRA_CA_CERTS`, which Node reads as it starts. Vercel's documentation does not say how to give a function a file for it, and nothing in this repository includes one in the build. Expect to need a code change. Do not weaken `sslmode` to get past it; hosted mode refuses that.
-8. **Check, before inviting anyone.** In the runtime shell, with Vercel's values:
+7. **Set up Vercel**: Production environment only, with the [variables above](#who-holds-which-secret). Choose the [function region](https://vercel.com/docs/functions/configuring-functions/region) nearest the database; the default is `iad1`, and each query costs [several round trips](authorization.md#status-enforced). The build is the ordinary `pnpm build`. Check the plan's terms allow this use.
+   - `SELAH_DATABASE_CA`: the whole of the file from step 1, pasted with its `BEGIN` and `END` lines and its line breaks. Do not set `NODE_EXTRA_CA_CERTS` there. [Why](#the-databases-certificate-authority).
+   - `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full`, with that one `sslmode`, and names the pooler's host, not an address.
+8. **Check, before inviting anyone.** In the runtime shell, with Vercel's values. Take the certificate from its file, and leave step 3's `NODE_EXTRA_CA_CERTS` unset, so that the check trusts what Vercel will:
    ```sh
+   export SELAH_DATABASE_CA="$(cat /path/to/the-ca.crt)"
+   unset NODE_EXTRA_CA_CERTS
    pnpm pilot env && pnpm pilot auth && pnpm pilot site
    ```
-   `env` checks the shell it runs in, not Vercel: compare the two by hand.
+   `env` checks the shell it runs in, not Vercel: compare the two by hand. `site` is what shows that Vercel itself reaches the database: its health check queries it.
 9. **Invite the two people** from the migrator shell, which for this also needs `SELAH_HOSTED=1`, `SELAH_URL` and the three sign-in variables: `pnpm accounts invite <email> --owner --handle <handle>` for one and `pnpm accounts invite <email> --handle <handle>` for the other. After both have accepted, `pnpm accounts users` has their ids. The `--owner` invite is what makes the site's owner, whose public posts are the only ones [the site lists](authorization.md#what-the-public-site-lists): until it is accepted the front page and feeds are empty, whoever else has joined.
 10. **Run the preflight** in the runtime shell, then the [checks by hand](#checks-by-hand):
     ```sh
     pnpm pilot check --users <A>,<B>
     ```
+
+## The database's certificate authority
+
+Node's own list of authorities is not enough for the pooler. On 2026-12-03, an unauthenticated TLS handshake (`openssl s_client -starttls postgres`) with `aws-0-us-east-1`, `aws-1-us-east-1` and `aws-0-eu-central-1.pooler.supabase.com`, port 5432, found the same chain on each: `*.pooler.supabase.com`, issued by `Supabase Intermediate 2021 CA` under `Supabase Root 2021 CA`, which is self-signed. Verification failed with `self-signed certificate in certificate chain`. Look at your own project's host before relying on this:
+
+```sh
+openssl s_client -starttls postgres -connect <pooler host>:5432 </dev/null 2>/dev/null | grep -E ' s:| i:|Verify return code'
+```
+
+- Supabase's [SSL enforcement](https://supabase.com/docs/guides/platform/ssl-enforcement) page has you download the project's CA certificate for `verify-full`. Take it from the dashboard, never from a handshake: that is the server vouching for itself.
+- Vercel's [Node.js runtime](https://vercel.com/docs/functions/runtimes/node-js) and [environment variable](https://vercel.com/docs/environment-variables) pages, as read on 2026-12-03, document no way to give a function a CA file. A deployment's variables may total 64 KB.
+- So the app takes the PEM from `SELAH_DATABASE_CA` and hands it to postgres.js ([verified TLS](authorization.md#verified-tls-to-the-database)). It is then the only authority trusted for the database: when Supabase changes its CA, set the new one (or both, one after the other, while it changes) and redeploy.
+
+Rehearsed locally only: `src/lib/database-tls.test.ts` (the driver against a made-up server) and `pnpm e2e:hosted` (a scratch Postgres with TLS and a CA of the harness's own) show the right CA accepted, and a wrong CA and a wrong host name refused. **Not validated: Supabase's real CA with this code, `selah_app.<ref>` through the pooler, or any Vercel function.** Steps 8 and 10 settle those.
 
 ## Provider-specific settings
 
@@ -218,7 +236,7 @@ Vercel's [function](https://vercel.com/docs/functions/limitations) and [environm
 | pgvector in `extensions` | Reproduced on the stand-in, fixed by step 4. Confirm with `pilot check` |
 | Whether `postgres` may run steps 3 and 4, and its attributes; the Postgres version | steps 3 and 4. CI covers Postgres 16 and 17 |
 | `verify-full` with Supabase's CA, on the operator's machine | steps 3 and 10 |
-| The same on Vercel | step 7; `pilot site`, whose health check queries the database |
+| The same on Vercel, with `SELAH_DATABASE_CA` | steps 7 and 8: `pilot site`, whose health check queries the database |
 | `selah_app.<ref>` through the session pooler, and the app's role check behind it | `pilot check` |
 | How many instances' pools of two a Free project takes; cold starts; round trips | Not in the documentation read for this page. Watch during the checks by hand |
 | Whether a failed startup check stops a function | Not covered. Queries are refused either way |

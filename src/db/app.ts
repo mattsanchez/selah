@@ -1,3 +1,4 @@
+import { databaseTls } from "@/lib/database-tls";
 import { appDatabaseUrl, hosted, hostedProblems } from "@/lib/env";
 
 import { createDb, type Db } from "./client";
@@ -27,12 +28,15 @@ function pool(): Pool {
       throw new UnsafeConfigurationError(`Refusing to run hosted: ${problems.join("; ")}. See docs/authorization.md.`);
     }
     let url: string;
+    let tls: ReturnType<typeof databaseTls>;
     try {
       url = appDatabaseUrl();
+      tls = databaseTls(url);
     } catch (error) {
       throw new UnsafeConfigurationError((error as Error).message);
     }
     globalForDb.selahAppPool = createDb(url, {
+      ...tls,
       connection: { application_name: "selah-app" },
       // A hosted instance is one of many, behind a shared session pooler.
       ...(hosted() ? { max: 2, idle_timeout: 20 } : {}),

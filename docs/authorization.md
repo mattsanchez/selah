@@ -187,8 +187,19 @@ docker rm -f selah-authz
 ## Hosted mode
 
 `SELAH_HOSTED=1` is for a server that must never hold the migrating login (Vercel with Supabase).
-It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full`; uses a pool of two; closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
+It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full` (with [`SELAH_DATABASE_CA`](#verified-tls-to-the-database), if set, valid); uses a pool of two; closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
 Run migrations from an operator's machine, with `SELAH_HOSTED=1` so that they leave `selah_app`'s password to the operator.
+
+### Verified TLS to the database
+
+`sslmode=verify-full` checks the server's certificate against the URL's host name or address, and its chain against Node's own authorities. For a server with an authority of its own there are two ways to add it:
+
+| | Trusted for the database | For |
+| :--- | :--- | :--- |
+| `NODE_EXTRA_CA_CERTS=/path/ca.crt` | Node's authorities and the file's | a machine that has the file when Node starts: an operator's, `next start` |
+| `SELAH_DATABASE_CA`: the PEM text itself | **only** these certificates | a server that takes variables and no file, as [Vercel is assumed to be](pilot.md#the-databases-certificate-authority) |
+
+`SELAH_DATABASE_CA` applies to the app's login (`SELAH_APP_DATABASE_URL`) only: the served app, `pnpm pilot check`, and the check of that login after migrating. Migrations and the other commands of the migrating role do not read it. Set, it must be PEM certificates and nothing else, and the URL must have `sslmode=verify-full` and one host: otherwise a hosted server does not start, and no install sends a query. Errors name the variable and quote neither the certificate nor the URL. Unset or blank, nothing changes. Docker Compose does not pass it to the app.
 
 This was checked with a local TLS Postgres 17 and `next start` (including a server certificate from an untrusted CA, which is refused), and `pnpm e2e:hosted` runs on such a server, but not on Vercel or Supabase.
 
@@ -198,7 +209,7 @@ Hosted Supabase was not used; these need checking on a real project before the p
 
 - Supabase's default privileges are set `FOR ROLE postgres` and `FOR ROLE supabase_admin`. The migration revokes the Data API roles' defaults for the role that runs it, but cannot change `supabase_admin`'s. Turn the Data API off and check that `anon`, `authenticated` and `service_role` hold nothing on `public` after migrating.
 - `vector` lives in Supabase's `extensions` schema. On a stand-in, a viewer then finds it only if `selah_app`'s `search_path` includes that schema: [pilot setup](pilot.md#set-up-the-real-pilot), step 4.
-- `sslmode=verify-full` against Supabase's own CA, which the server must be given (`NODE_EXTRA_CA_CERTS` here; unverified on Vercel), and `selah_app.<ref>` as the pooler's user name.
+- `sslmode=verify-full` against Supabase's own CA, given by `SELAH_DATABASE_CA` (rehearsed with a CA of our own, not on Supabase or Vercel), and `selah_app.<ref>` as the pooler's user name.
 - Vercel: whether a failed startup check stops a function (queries are refused either way), cold starts, and how many instances' pools of two fit a Free project's connection limit.
 - The round trips a query takes between Vercel and Supabase.
 - The Supavisor session pooler, and `current_user <> session_user` behaving as here behind it.

@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { createDb, type Db } from "../src/db/client";
 import { runMigrations } from "../src/db/migrate";
 import { assertSafeRole } from "../src/db/role-safety";
+import { databaseTls } from "../src/lib/database-tls";
 import { databaseUrl, hosted } from "../src/lib/env";
 
 // The two logins of an install, and keeping them apart: the migrating role's
@@ -56,7 +57,7 @@ function scramVerifier(password: string): string {
 // Whether the app's login works, and that it is a safe one. False when the
 // server refuses it: no such password, or not allowed to log in.
 async function loginWorks(url: string): Promise<boolean> {
-  const { db, client } = createDb(url, { max: 1, connect_timeout: 10 });
+  const { db, client } = createDb(url, { ...databaseTls(url), max: 1, connect_timeout: 10 });
   try {
     await db.execute(sql`select 1`);
     await assertSafeRole(db);

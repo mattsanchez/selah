@@ -1,3 +1,5 @@
+import { databaseCa, requiresVerifiedTls } from "./database-tls";
+
 // The migrating role's login, for migrations, imports and the other scripts.
 // The served app never reads it: see appDatabaseUrl. The default matches the
 // `db` service in docker-compose.yml, so a fresh clone needs no .env file.
@@ -111,14 +113,11 @@ export function hostedProblems(env: Env = process.env): string[] {
   problems.push(...socialProblems(env));
   const url = env.SELAH_APP_DATABASE_URL?.trim();
   if (!url) problems.push("SELAH_APP_DATABASE_URL must be set");
-  else {
-    let mode: string | null = null;
-    try {
-      mode = new URL(url).searchParams.get("sslmode");
-    } catch {
-      // Not a URL; it is no connection with verified TLS either way.
-    }
-    if (mode !== "verify-full") problems.push("SELAH_APP_DATABASE_URL must end in ?sslmode=verify-full");
+  else if (!requiresVerifiedTls(url)) problems.push("SELAH_APP_DATABASE_URL must end in ?sslmode=verify-full");
+  try {
+    databaseCa(env);
+  } catch (error) {
+    problems.push((error as Error).message);
   }
   return problems;
 }
