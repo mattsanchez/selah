@@ -71,6 +71,9 @@ function makeCertificates() {
   mkdirSync(DIRECTORY, { recursive: true });
   run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Selah e2e CA",
     "-keyout", file("ca.key"), "-out", file("ca.crt"));
+  // An authority that signed nothing, for what must refuse the database.
+  run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=Another CA",
+    "-keyout", file("other-ca.key"), "-out", file("other-ca.crt"));
   run("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
     "-keyout", file("server.key"), "-out", file("server.csr"));
   const extensions = file("server.ext");
@@ -295,6 +298,9 @@ try {
       SELAH_SUPABASE_URL: AUTH_URL,
       SELAH_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY,
       SELAH_SIGN_IN_PROVIDER: PROVIDER,
+      // The database's authority, as a deployment that takes no file gives it;
+      // NODE_EXTRA_CA_CERTS is for the app's requests to Supabase Auth.
+      SELAH_DATABASE_CA: readFileSync(file("ca.crt"), "utf8"),
       NODE_EXTRA_CA_CERTS: file("ca.crt"),
     } as unknown as NodeJS.ProcessEnv,
   });

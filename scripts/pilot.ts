@@ -1,6 +1,7 @@
 import { parseArgs } from "node:util";
 
 import { createDb } from "../src/db/client";
+import { requiresVerifiedTls } from "../src/lib/database-tls";
 import { publicUrl, signInProviderName, type SignInProvider } from "../src/lib/env";
 import {
   auditDatabase,
@@ -126,7 +127,7 @@ async function run(): Promise<void> {
     if (users.length !== 2 || users.some((id) => !/^[0-9a-f-]{36}$/i.test(id))) {
       throw new Error("--users takes the two pilot users' ids: see `pnpm accounts users`.");
     }
-    const verified = new URL(url).searchParams.get("sslmode") === "verify-full";
+    const verified = requiresVerifiedTls(url);
     if (!verified && !(values.plaintext && isLoopback(url))) {
       throw new Error("SELAH_APP_DATABASE_URL must end in ?sslmode=verify-full.");
     }
