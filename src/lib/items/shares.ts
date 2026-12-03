@@ -1,12 +1,16 @@
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 
 import type { Db } from "@/db/client";
+import { user } from "@/db/schema";
 import { handleError, normalizeHandle } from "@/lib/settings/validate";
 
-// Who a writer has named as readers of one of their items, by handle. Every
-// function takes a handle of the writer's own (ownerDb), and the database
-// decides: someone else's item is never shared, listed or unshared. Nothing
-// here lets a recipient read: see docs/authorization.md.
+import { loadItems, type Item } from "./queries";
+
+// Who a writer has named as readers of one of their items, by handle. The
+// granting, listing and revoking functions take a handle of the writer's own
+// (ownerDb), and the database decides: someone else's item is never shared,
+// listed or unshared. readShared is the recipient's: see
+// docs/authorization.md, "Sharing with named users".
 
 export type Share = { handle: string; sharedAt: Date };
 
@@ -34,4 +38,20 @@ export async function listShares(db: Db, itemId: string): Promise<Share[]> {
     sql`select handle, created_at from selah.item_shares(${itemId}::uuid)`,
   );
   return rows.map((row) => ({ handle: row.handle, sharedAt: new Date(row.created_at) }));
+}
+
+// The item shared with the viewer, as it is saved now, or undefined when it
+// is not shared with them (any more). `db` must be the recipient's handle
+// that names this item (`sharedItem`): no other opens a share. Its tags are
+// not the recipient's to see, and the database gives none.
+export async function readShared(db: Db, itemId: string): Promise<Item | undefined> {
+  const [found] = await loadItems(db, [itemId]);
+  return found;
+}
+
+// The viewer's own handle, which others share with them by. A user reads no
+// one else's.
+export async function ownHandle(db: Db, userId: string): Promise<string | undefined> {
+  const [row] = await db.select({ handle: user.handle }).from(user).where(eq(user.id, userId));
+  return row?.handle;
 }

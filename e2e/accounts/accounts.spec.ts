@@ -12,6 +12,7 @@ import {
   sessionCookie,
   setItemVisibility,
   shareWith,
+  unshareWith,
   type Person,
 } from "./identities";
 
@@ -640,29 +641,76 @@ test("a post is changed and labelled for its writer only; another signed-in read
   }
 });
 
-// Until a named reader's page exists, a grant opens no route at all.
-test("a named share shows in no feed, search, export or page, and opens no route", async ({ playwright, baseURL }) => {
+// A share opens one page, /shared/<id>, to its recipient alone: the item as
+// it is saved, read only, until it is taken back. Nothing else shows it.
+test("a named share opens only its reading page, as saved, until it is taken back", async ({ playwright, baseURL }) => {
   const [title, tag] = [unique("Named share"), `s${Date.now().toString(36)}`];
   const id = await makeItem(owner, { title, markdown: `${title} text`, tags: [{ slug: tag, name: tag }] });
-  await shareWith(id, owner, member);
   const key = id.replaceAll("-", "").slice(0, 12);
-  for (const person of [member, null]) {
-    const request = await playwright.request.newContext({
-      baseURL,
-      extraHTTPHeaders: person ? { cookie: `authjs.session-token=${await sessionCookie(person)}` } : {},
-    });
+  const cookie = async (person: Person | null): Promise<Record<string, string>> =>
+    person ? { cookie: `authjs.session-token=${await sessionCookie(person)}` } : {};
+  const as = async (person: Person | null) =>
+    playwright.request.newContext({ baseURL, extraHTTPHeaders: await cookie(person) });
+  const [theirs, mine, nobody] = await Promise.all([as(member), as(owner), as(null)]);
+  // For requests with headers of their own, which are sent with nothing else.
+  const bare = await playwright.request.newContext({ baseURL });
+  const reading = `/shared/${id}`;
+  // The page's router data, as the client router asks for it (at ?_rsc, where
+  // Next.js sends a bare RSC request).
+  const routerData = async () => {
+    const response = await bare.get(`${reading}?_rsc`, { headers: { ...(await cookie(member)), RSC: "1" }, maxRedirects: 0 });
+    expect(response.headers()["content-type"]).toContain("text/x-component");
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    return response.text();
+  };
+
+  // Private before it is shared.
+  expect((await theirs.get(reading, { maxRedirects: 0 })).status()).toBe(404);
+  await shareWith(id, owner, member);
+
+  const page = await theirs.get(reading, { maxRedirects: 0 });
+  expect(page.status()).toBe(200);
+  expect(page.headers()["cache-control"]).toContain("no-store");
+  const html = await page.text();
+  expect(html).toContain(`${title} text`);
+  expect(html).toContain("autosaves included");
+  // None of its writer's filing: no tag, visibility or way to edit it.
+  expect(html).not.toContain(tag);
+  expect(html).not.toContain("data-visibility");
+  expect(html).not.toContain(`/items/${id}/edit`);
+  expect(html).toContain('name="robots" content="noindex, nofollow"');
+
+  // A later save, as the editor's autosave makes one, is what it shows next.
+  await saveElsewhere(id, `${title} saved again`);
+  const again = await (await theirs.get(reading)).text();
+  expect(again).toContain(`${title} saved again`);
+  expect(again).not.toContain(`${title} text`);
+  expect(await routerData()).toContain(`${title} saved again`);
+
+  // Its writer is sent to the editor; someone signed out, to sign in.
+  expect((await mine.get(reading, { maxRedirects: 0 })).headers().location).toContain(`/items/${id}/edit`);
+  const signedOut = await nobody.get(reading, { maxRedirects: 0 });
+  expect(signedOut.status()).toBe(307);
+  expect(signedOut.headers().location).toContain("/sign-in");
+
+  // Nowhere else, for the recipient or anyone: no permalink, editor, feed,
+  // search, list, export or image, and the recipient's own pages leave it out.
+  for (const [request, person] of [[theirs, member], [nobody, null]] as const) {
     for (const path of [`/p/${key}`, `/p/${key}/og.png`, `/items/${id}`, `/tag/${tag}`, `/tag/${tag}/rss.xml`, `/tag/${tag}/og.png`]) {
       expect((await request.get(path, { maxRedirects: 0 })).status(), `${person?.email} ${path}`).toBe(404);
     }
     expect((await request.get(`/items/${id}/edit`, { maxRedirects: 0 })).status()).toBe(person ? 404 : 307);
-    const account: Record<string, string> = person ? { "x-selah-account": person.id } : {};
+    const account: Record<string, string> = person ? { ...(await cookie(person)), "x-selah-account": person.id } : {};
     for (const path of [
       "/", "/rss.xml", "/atom.xml", "/sitemap.xml", "/items", `/items?q=${encodeURIComponent(title)}`, `/items?tag=${tag}`,
       "/highlights", `/api/editor/items?q=${encodeURIComponent(title)}`,
     ]) {
-      const body = await (await request.get(path, { headers: account })).text();
+      const response = await (person ? bare : request).get(path, { headers: account, maxRedirects: 0 });
+      // Answered as the recipient, not sent to sign in.
+      if (person) expect(response.status(), path).toBe(200);
+      const body = await response.text();
       // A search repeats what was asked for, in its field and in links.
-      if (path.includes("?q=") && !path.startsWith("/api")) expect(body, path).not.toContain(`${title} text`);
+      if (path.includes("?q=") && !path.startsWith("/api")) expect(body, path).not.toContain(`${title} saved`);
       else expect(body, `${person?.email} ${path}`).not.toContain(title);
       expect(body, path).not.toContain(key);
     }
@@ -671,6 +719,28 @@ test("a named share shows in no feed, search, export or page, and opens no route
       expect(zip).not.toContain(key);
       expect(zip).not.toContain(tag);
     }
-    await request.dispose();
   }
+
+  // Taken back: the next request finds nothing, page or router data.
+  await unshareWith(id, member);
+  const gone = await theirs.get(reading, { maxRedirects: 0 });
+  expect(gone.status()).toBe(404);
+  expect(await gone.text()).not.toContain(title);
+  expect(await routerData()).not.toContain(title);
+
+  // Published, it is anyone's at its permalink; unpublished, no one's again.
+  await setItemVisibility(owner, id, "public");
+  expect(await (await nobody.get(`/p/${key}`)).text()).toContain(`${title} saved again`);
+  await setItemVisibility(owner, id, "private");
+  expect((await nobody.get(`/p/${key}`, { maxRedirects: 0 })).status()).toBe(404);
+  await Promise.all([theirs, mine, nobody, bare].map((request) => request.dispose()));
+});
+
+// Sharing by name is for hosted installs; this one is not, like Docker Compose.
+test("an install that is not hosted has no Share in its editor", async ({ page, context }) => {
+  await become(context, owner);
+  await page.goto("/write");
+  await expect(editor(page).body).toBeVisible();
+  await expect(editor(page).publishButton).toBeVisible();
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
 });

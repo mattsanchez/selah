@@ -12,11 +12,10 @@ This page has the order of work. The settings themselves are in [social sign-in]
 | Decision | What it holds up | Here |
 | :--- | :--- | :--- |
 | Google or GitHub | Real setup from step 1. Decide before the first invite: see [provider](#provider-specific-settings). | A parameter: `SELAH_SIGN_IN_PROVIDER` |
-| Whether a named recipient sees later edits | [Sharing](authorization.md#sharing-with-named-users), which is off | `PENDING` in `pnpm pilot check` |
 
-So the pilot cannot yet pass the part about named shares.
+Named shares were decided ("as edits are saved"), and so were the public listings (the site owner's posts only). `pnpm pilot check` asserts that B reads nothing of A's draft before a share, reads A's latest save (passages, no tags) on the reading page once shared, cannot change it, and reads nothing on the next query after it is revoked ([sharing](authorization.md#sharing-with-named-users)). Nothing in it is pending now.
 A `PENDING` line is not a pass.
-The assertions for each go where `PENDING` is in `scripts/pilot-checks.ts` once it is decided; the check that a share gives its recipient nothing is then to be replaced.
+Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is decided.
 
 ## Who holds which secret
 
@@ -45,7 +44,7 @@ The assertions for each go where `PENDING` is in `scripts/pilot-checks.ts` once 
 | `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold | no |
 | `pnpm pilot storage [--limit-mb 500]` | migrator | The databases' and largest tables' sizes. Fails at the limit | no |
 | `pnpm pilot env` | runtime | The environment is complete for hosted mode and sign-in, with no migrating login | no |
-| `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, shares open nothing yet, and the public listings hold the owner's posts only | in one transaction, always rolled back |
+| `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, a share opens A's latest save to B on the reading page only, read only, until revoked, and the public listings hold the owner's posts only | in one transaction, always rolled back |
 | `pnpm pilot auth` | runtime | With the publishable key: asymmetric signing keys, only the one provider on, where the provider sends people back, no table from the Data API | no |
 | `pnpm pilot site` | runtime | As a visitor to `SELAH_URL`: health, public pages and feeds, a seeded chapter, private pages and APIs closed, the callback's address and caching | no |
 
@@ -88,7 +87,7 @@ env -u DATABASE_URL SELAH_APP_DATABASE_URL=postgres://selah_app:scratch-app@127.
   pnpm pilot check --plaintext --users <A>,<B>
 ```
 
-All checks should pass, with one skip (TLS) and one pending.
+All checks should pass, with one skip (TLS) and none pending.
 Leave out the `search_path` line, and it fails with `type "vector" does not exist`.
 
 ```sh
@@ -105,7 +104,7 @@ pnpm e2e:hosted                           # E2E_PORT=4300 if 3010 to 3015 are ta
 
 The [hosted harness](social-sign-in.md#tests) builds the app and serves it hosted over HTTPS, against Postgres with verified TLS and Supabase's Auth server (GoTrue v2.199.0), with only GitHub made up. It seeds with the same code as `pnpm pilot seed`.
 `e2e/hosted/pilot.spec.ts` runs `env`, `auth`, `site`, `audit`, `storage` and `check` there as an operator would. Its two users are enrolled through invites and GoTrue. It also shows that `check` fails without the certificate authority, with the migrating login beside the app's, and `auth` against the wrong provider.
-`src/db/pilot.test.ts` (part of `pnpm test:authz`) shows that `check` fails when a policy lets B read or change A's posts, or a share opens one.
+`src/db/pilot.test.ts` (part of `pnpm test:authz`) shows that `check` fails when a policy lets B read or change A's posts, a share opens one off the reading page, or a share lets B change it.
 
 Not rehearsed: Google (the harness has no stand-in for it), a pooler, Vercel.
 
@@ -191,7 +190,7 @@ The scripts sign no one in on a real service. With two real people on the deploy
 | `pnpm accounts disable <B>`, then B reloads; enable again | Signed out from the next request | `social.spec.ts` |
 | Vercel's and Supabase's logs afterwards | No token, password or invite code | `social.spec.ts` (app logs) |
 | Pause and resume the project | `pnpm pilot site` passes again with no redeploy | not covered |
-| A shares a draft with B, then revokes | **Pending** the shared-edit decision | |
+| A shares a draft with B by B's handle ("Share" in the editor), keeps writing, then stops sharing | Before: B finds no page at the link. After: B reads it at `/shared/<id>` with the note that later saves show, and A's next autosave on reload; nothing to change it by; someone else signed in and a signed-out browser find nothing. After stopping: gone on B's next request. On Vercel, `/shared/<id>` is `private, no-store` | `e2e/hosted/sharing.spec.ts`; `pilot check` (database only) |
 
 Stop the pilot if anyone reads or changes something of the other's: disable the users, and take the deployment down.
 

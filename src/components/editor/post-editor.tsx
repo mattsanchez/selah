@@ -24,6 +24,7 @@ import { slashItems, type BlockContext } from "./blocks";
 import { NoteDocument, PassageNode, PostDocument } from "./passage-node";
 import { primePassages } from "./passages";
 import { PublishMenu } from "./publish-menu";
+import { ShareMenu } from "./share-menu";
 import { SettingsMenu } from "./settings-menu";
 import { SourceQuoteNode } from "./source-quote-node";
 import { SlashCommands, SlashMenu, useSlashMenu } from "./slash-menu";
@@ -72,6 +73,9 @@ export type PostEditorProps = {
   studyOpen: boolean;
   // What the sidebar's "Read" opens on.
   reading?: string;
+  // Sharing with named readers, on an install with more than one person
+  // (hosted): the writer's own handle. None on a single-owner install.
+  sharing?: { ownHandle: string };
 };
 
 
@@ -475,6 +479,14 @@ export function PostEditor(props: PostEditorProps) {
               router.push(back.href);
             }}
           />
+          {props.sharing && (
+            <ShareMenu
+              kind={kind}
+              ownHandle={props.sharing.ownHandle}
+              save={flush}
+              blocked={status === "conflict" ? "Choose which text to keep first." : undefined}
+            />
+          )}
           <PublishMenu
             kind={kind}
             visibility={visibility}

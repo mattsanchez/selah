@@ -73,7 +73,9 @@ test.describe("the pilot's smoke checks", () => {
     expect(output).toContain("sslmode=verify-full");
     expect(output).toMatch(/^PASS +B cannot read A's private draft/m);
     expect(output).toMatch(/^PASS +the front page, tag and passage listings/m);
-    expect(output).toMatch(/^PENDING +a named recipient/m);
+    expect(output).toMatch(/^PASS +B reads A's latest save on the reading page/m);
+    expect(output).toMatch(/^PASS +A can revoke the share, and B reads nothing of it/m);
+    expect(output).not.toMatch(/^PENDING/m);
 
     // The certificate is really verified: without its authority, no connection.
     const unverified = await pilot({ ...RUNTIME, NODE_EXTRA_CA_CERTS: "" }, "check", "--users", users);

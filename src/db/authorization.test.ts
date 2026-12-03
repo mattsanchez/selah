@@ -247,6 +247,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "end_session", definer: true, callers: ["selah_app"] },
         { name: "enter_service", definer: false, callers: ["selah_app"] },
         { name: "enter_viewer", definer: false, callers: ["selah_app"] },
+        { name: "enter_viewer", definer: false, callers: ["selah_app"] },
         { name: "grant_share", definer: true, callers: ["selah_user"] },
         { name: "is_active_owner", definer: true, callers: ["selah_app"] },
         { name: "is_active_user", definer: true, callers: ["selah_app"] },
@@ -258,6 +259,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "resolve_local_session", definer: true, callers: ["selah_app"] },
         { name: "resolve_session", definer: true, callers: ["selah_app"] },
         { name: "revoke_share", definer: true, callers: ["selah_user"] },
+        { name: "shared_item", definer: false, callers: ["selah_anon", "selah_user"] },
         { name: "site_owner", definer: true, callers: ["selah_anon", "selah_user"] },
         { name: "viewer", definer: false, callers: ["selah_anon", "selah_user"] },
       ]);
@@ -338,10 +340,28 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       ["RLS off on item", `alter table item disable row level security`, "anonymous: items"],
       ["unlisted without its key", `drop policy item_link on item; create policy item_link on item for select to selah_anon, selah_user using (visibility = 'unlisted')`, "anonymous: items"],
       [
-        "a share gives the live text",
-        `create policy item_shared on item for select to selah_user using (exists (
+        "a share opens its item on every route",
+        `drop policy item_shared on item; create policy item_shared on item for select to selah_user using (exists (
          select 1 from item_share s where s.item_id = item.id and s.recipient_id = selah.viewer()))`,
         "recipient: items",
+      ],
+      [
+        "naming an item opens it without a share",
+        `drop policy item_shared on item; create policy item_shared on item for select to selah_user
+         using (id = (select selah.shared_item()))`,
+        "unrelated naming the share: items",
+      ],
+      [
+        "a share shows its writer's tags",
+        `drop policy child_read on item_tag; create policy child_read on item_tag for select to selah_anon, selah_user
+         using (exists (select 1 from item i where i.id = item_tag.item_id))`,
+        "recipient reading the share: item_tag",
+      ],
+      [
+        "a share lets its recipient write",
+        `create policy share_write on item for update to selah_user using (exists (
+         select 1 from item_share s where s.item_id = item.id and s.recipient_id = selah.viewer())) with check (true)`,
+        "recipient reading the share: raw update",
       ],
       [
         "owner_id writable",
@@ -568,14 +588,17 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     }, SLOW.timeout);
 
     const state = (connection: Connection) =>
-      connection.sql<{ role: string; user_id: string | null; link_key: string | null }[]>`
+      connection.sql<{ role: string; user_id: string | null; link_key: string | null; shared_item: string | null }[]>`
         select current_user as role, current_setting('selah.user_id', true) as user_id,
-          current_setting('selah.link_key', true) as link_key`.then(([row]) => row);
-    const clean = { role: "selah_app", user_id: "", link_key: "" };
+          current_setting('selah.link_key', true) as link_key,
+          coalesce(current_setting('selah.shared_item', true), '') as shared_item`.then(([row]) => row);
+    const clean = { role: "selah_app", user_id: "", link_key: "", shared_item: "" };
 
     it("is the bare login role again after a commit, a thrown error and a refused query", async () => {
       const app = asApp(name, 1);
       await asViewer(app.db, { kind: "user", userId: A, linkKey: "0123456789ab" }, (tx) => tx.execute(sql`select 1 from item`));
+      expect(await state(app)).toEqual(clean);
+      await asViewer(app.db, { kind: "user", userId: A, sharedItem: ownItems[B][0] }, (tx) => tx.execute(sql`select 1 from item`));
       expect(await state(app)).toEqual(clean);
       await expect(
         asViewer(app.db, { kind: "user", userId: A }, async () => {
@@ -591,7 +614,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
     });
 
     it("starts clean on a connection that a session-level SET leaked into", async () => {
-      for (const leak of ["set role selah_user", `set selah.user_id = '${USERS.b}'`, "set selah.link_key = '0123456789ab'"]) {
+      for (const leak of ["set role selah_user", `set selah.user_id = '${USERS.b}'`, "set selah.link_key = '0123456789ab'",
+        `set selah.shared_item = '${USERS.b}'`]) {
         const app = asApp(name, 1);
         const leakNow = () => asViewer(app.db, ANONYMOUS, (tx) => tx.execute(sql.raw(leak)));
         await leakNow();
@@ -701,6 +725,13 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       await expect(
         app.db.transaction((tx) => tx.execute(sql`select selah.enter_viewer(null, ${"' or 1=1"})`)),
       ).rejects.toMatchObject({ cause: { code: "22023" } });
+      // A share is read signed in, and without a link key, whatever the app sends.
+      for (const call of [
+        sql`select selah.enter_viewer(null, null, gen_random_uuid())`,
+        sql`select selah.enter_viewer(${USERS.a}::uuid, '0123456789ab', gen_random_uuid())`,
+      ]) {
+        await expect(app.db.transaction((tx) => tx.execute(call))).rejects.toMatchObject({ cause: { code: "22023" } });
+      }
     });
 
     it("keeps the viewer roles from calling what only the login role may", async () => {
@@ -708,6 +739,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       const A = (await resolveIdentity(app.db, identity(SUBJECTS.a)))!;
       for (const call of [
         sql`select selah.enter_viewer(null, null)`,
+        sql`select selah.enter_viewer(${A}::uuid, null, gen_random_uuid())`,
         sql`select selah.resolve_identity('supabase', ${SUBJECTS.b})`,
       ]) {
         await expect(asViewer(app.db, { kind: "user", userId: A }, (tx) => tx.execute(call))).rejects.toMatchObject({
@@ -756,7 +788,7 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
       const password = await ensureRole("authz_unsafe_login", "login noinherit nobypassrls nosuperuser nocreaterole nocreatedb");
       const admin = asAdmin(name).sql;
       await admin.unsafe(`grant ${ROLES} to authz_unsafe_login`);
-      await admin.unsafe(`grant execute on function selah.enter_viewer(uuid, text), selah.resolve_identity(text, text),
+      await admin.unsafe(`grant execute on function selah.enter_viewer(uuid, text, uuid), selah.resolve_identity(text, text),
         selah.enter_service(text, uuid), selah.is_active_owner(uuid), selah.owner_exists(),
         selah.resolve_local_session(uuid, integer), selah.create_owner(text, text, text, text, text, jsonb),
         selah.resolve_session(text, text, uuid), selah.end_session(text, uuid),

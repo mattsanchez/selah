@@ -113,6 +113,13 @@
       "when": 1796336707100,
       "tag": "0015_owner_listings",
       "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1796338133592,
+      "tag": "0016_named_reader_access",
+      "breakpoints": true
     }
   ]
 }

@@ -42,7 +42,7 @@ Fields that hold writing have `autocomplete="off"`, so that the browser does not
 
 | Response | `Cache-Control` | Why |
 | :--- | :--- | :--- |
-| Every page, its router data, and permalink redirects | `private, no-cache, no-store` | Next.js's own for pages rendered per request; all of them are. |
+| Every page (`/shared/<id>` included), its router data, and permalink redirects | `private, no-cache, no-store` | Next.js's own for pages rendered per request; all of them are. |
 | `/api/account`, `/api/editor/*`, `/api/ask/*`, `/export` | `private, no-store` | An account's own. |
 | An item's image, unless public | `private, no-store` | Depends on who asks, or on having the link. (An unlisted item's was `public, max-age=600`.) |
 | "Not found" for an image or a feed | `private, no-store` | May be there for someone else, or tomorrow. |

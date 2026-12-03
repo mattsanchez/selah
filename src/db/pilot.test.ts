@@ -68,7 +68,7 @@ describe.skipIf(!ADMIN_URL)("the pilot's database checks", { timeout: SLOW }, ()
   it("pass on a database set up as the runbook has it, and keep nothing", async () => {
     const results = await check();
     expect(problems(results)).toEqual([]);
-    expect(results.filter((result) => result.status === "pending")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "pending")).toHaveLength(0);
     expect(problems(await auditDatabase(admin.db))).toEqual([]);
     const [left] = await admin.sql`select (select count(*) from item) + (select count(*) from tag)
       + (select count(*) from item_share) as n`;
@@ -83,6 +83,12 @@ describe.skipIf(!ADMIN_URL)("the pilot's database checks", { timeout: SLOW }, ()
       `create policy weak on public.item for select to selah_user using (exists
         (select 1 from public.item_share s where s.item_id = item.id and s.recipient_id = selah.viewer()))`,
       "gives B no access",
+    ],
+    [
+      "a share lets its recipient change the item",
+      `create policy weak on public.item for update to selah_user using (exists
+        (select 1 from public.item_share s where s.item_id = item.id and s.recipient_id = selah.viewer())) with check (true)`,
+      "B cannot change A's shared draft",
     ],
   ])("fail when %s", async (_, weaken, expected) => {
     await admin.db.execute(sql.raw(weaken));

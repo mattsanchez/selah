@@ -15,6 +15,8 @@ import { parseDocument } from "@/lib/items/cards";
 import type { Item } from "@/lib/items/queries";
 import { formatTags } from "@/lib/items/tags";
 import { isInstallOwner, type Owner } from "@/lib/owner";
+import { hosted } from "@/lib/env";
+import { ownHandle } from "@/lib/items/shares";
 import { getDefaultTranslationId } from "@/lib/site";
 
 // What the editor page hands <PostEditor>: the post as saved, the verses of
@@ -103,5 +105,15 @@ export async function editorProps(db: Db, { owner, item, kind, anchor, back }: E
     // Open unless closed in this browser; a note starts with it closed.
     studyOpen: studyCookie ? studyCookie === "open" : kind === "reflection",
     reading: noteAnchor?.reference ?? (firstCard?.type === "card" ? firstCard.reference : undefined),
+    sharing: await sharingFor(db, owner),
   };
+}
+
+// Named readers are for installs with more than one person: hosted ones. A
+// single-owner install (Docker Compose) has no one to share with, and its
+// editor is as it was.
+async function sharingFor(db: Db, owner: Owner): Promise<PostEditorProps["sharing"]> {
+  if (!hosted()) return undefined;
+  const handle = await ownHandle(db, owner.id);
+  return handle ? { ownHandle: handle } : undefined;
 }

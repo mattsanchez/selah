@@ -2,12 +2,12 @@ import { eq, sql } from "drizzle-orm";
 
 import * as q from "@/lib/items/queries";
 import * as pub from "@/lib/items/public";
-import { grantShare, listShares, revokeShare } from "@/lib/items/shares";
+import { grantShare, listShares, readShared, revokeShare } from "@/lib/items/shares";
 import type { VerifiedIdentity } from "@/lib/identity/verify";
 import { itemKey } from "@/lib/public-url";
 
 import { item, itemShare } from "../schema";
-import { ANONYMOUS, asViewer, resolveIdentity, type ResolvedUserId, type Viewer } from "../viewer";
+import { ANONYMOUS, asViewer, resolveIdentity, ViewerError, type ResolvedUserId, type Viewer } from "../viewer";
 import type { Connection } from "./scratch";
 
 // The allow/deny matrix of docs/authorization.md, run through the real query
@@ -110,6 +110,8 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   const C = await resolve(SUBJECTS.c);
   ok("A resolves to the seeded user", A === USERS.a);
   const user = (userId: ResolvedUserId, linkKey?: string): Viewer => ({ kind: "user", userId, linkKey });
+  // As on the page that reads an item shared by name, and only there.
+  const reading = (userId: ResolvedUserId, sharedItem: string): Viewer => ({ kind: "user", userId, sharedItem });
   const as = <T>(viewer: Viewer, work: (tx: Connection["db"]) => Promise<T>) =>
     asViewer(app.db, viewer, work);
   const rows = async (viewer: Viewer, query: string) =>
@@ -140,32 +142,44 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   ok("owner shares by handle", await as(user(A), (tx) => grantShare(tx, shared, "@Ben")));
 
   // Reads, viewer by viewer.
-  const viewers: [string, Viewer, string[], string[]][] = [
-    // name, viewer, the items it sees, the items whose vectors it sees
+  const viewers: [string, Viewer, string[], string[], string[]?][] = [
+    // name, viewer, the items it sees, the items whose vectors it sees, the
+    // items whose tags it sees (when not every item it sees)
     ["owner", user(A), aItems, aItems],
-    // A share gives its recipient nothing yet: no live text, no passages, no tags.
+    // Anywhere but the reading page a share gives its recipient nothing: no
+    // text, no passages, no tags, in no list, search, export or feed.
     ["recipient", user(B), [pubi, bpriv], [bpriv]],
+    // On it, the item and its passages, but not its tags or its vector.
+    ["recipient reading the share", reading(B, shared), [pubi, bpriv, shared], [bpriv], [pubi, bpriv]],
+    // Naming another of A's items opens nothing.
+    ["recipient naming an unshared item", reading(B, priv), [pubi, bpriv], [bpriv]],
     ["unrelated", user(C), [pubi], []],
+    ["unrelated naming the share", reading(C, shared), [pubi], []],
     ["unrelated with the unlisted link", user(C, itemKey(unl)), [pubi, unl], []],
     ["anonymous", ANONYMOUS, [pubi], []],
     ["anonymous with the unlisted link", { kind: "anonymous", linkKey: itemKey(unl) }, [pubi, unl], []],
     ["anonymous with a private item's key", { kind: "anonymous", linkKey: itemKey(priv) }, [pubi], []],
   ];
-  for (const [name, viewer, sees, vectors] of viewers) {
+  for (const [name, viewer, sees, vectors, tagged = sees] of viewers) {
     const signedIn = viewer.kind === "user";
     const items = await rows(viewer, "select id from item");
     ok(`${name}: items`, same(items, sees), items);
-    for (const child of ["item_passage", "item_tag"]) {
-      const of = await rows(viewer, `select item_id as id from ${child}`);
-      ok(`${name}: ${child}`, same(of, sees), of);
+    for (const [child, of] of [
+      ["item_passage", sees],
+      ["item_tag", tagged],
+    ] as const) {
+      const found = await rows(viewer, `select item_id as id from ${child}`);
+      ok(`${name}: ${child}`, same(found, of), found);
     }
     const tags = await rows(viewer, "select id from tag");
-    ok(`${name}: tags`, tags.length === sees.length, tags.length);
+    ok(`${name}: tags`, tags.length === tagged.length, tags.length);
     if (signedIn) {
       const own = await rows(viewer, "select item_id as id from item_embedding");
       ok(`${name}: vectors`, same(own, vectors), own);
       const shares = await rows(viewer, "select item_id as id from item_share");
       ok(`${name}: shares`, same(shares, viewer.userId === C ? [] : [shared]), shares);
+      // The recipient's own share row is what item_shared asks; it names the
+      // item and its owner's id, and no handle or email.
       const self = await rows(viewer, 'select id from "user"');
       ok(`${name}: user rows`, same(self, [viewer.userId]), self);
       await denied(`${name}: password hashes`, rows(viewer, 'select password_hash as id from "user"'));
@@ -189,12 +203,14 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   await denied("login role: identities", app.db.execute(sql`select 1 from user_identity`));
   await denied("login role: site", app.db.execute(sql`select title from site`));
 
-  // Writes on A's items by the recipient and by an unrelated user.
-  for (const [name, who] of [
-    ["recipient", B],
-    ["unrelated", C],
+  // Writes on A's items by the recipient and by an unrelated user, also on
+  // the page that reads the share: it is read only.
+  for (const [name, who, viewer] of [
+    ["recipient", B, user(B)],
+    ["recipient reading the share", B, reading(B, shared)],
+    ["unrelated", C, user(C)],
+    ["unrelated naming the share", C, reading(C, shared)],
   ] as const) {
-    const viewer = user(who);
     ok(`${name}: updateItem`, !(await as(viewer, (tx) => q.updateItem(tx, { ownerId: A, id: shared }, { title: "x" }))));
     ok(
       `${name}: setVisibility`,
@@ -344,7 +360,36 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   const loaded = await as(user(C), (tx) => q.loadItems(tx, [...aItems, bpriv]));
   ok("loadItems of any ids, unrelated", same(loaded.map((i) => i.id), [pubi]));
   const [forB] = await as(user(B), (tx) => q.loadItems(tx, [shared]));
-  ok("recipient reads no live text", forB === undefined, forB);
+  ok("recipient reads nothing off the reading page", forB === undefined, forB);
+  // On it, the latest save, as the editor's autosave made it, without tags.
+  const read = await as(reading(B, shared), (tx) => readShared(tx, shared));
+  ok("recipient reads the latest save", read?.markdown === "new text", read?.markdown);
+  ok("recipient reads its passages", read?.passages.length === 1, read?.passages);
+  ok("recipient reads no tags", read?.tags.length === 0, read?.tags);
+  ok("unrelated reads no share", (await as(reading(C, shared), (tx) => readShared(tx, shared))) === undefined);
+  ok("recipient reads no other item", (await as(reading(B, priv), (tx) => readShared(tx, priv))) === undefined);
+  const theirSearch = await as(reading(B, shared), (tx) => q.listItems(tx, { ownerId: B }, { limit: 50 }));
+  ok("recipient's own items leave out the share", same(theirSearch.items.map((i) => i.id), [bpriv]));
+  const publicList = await as(reading(B, shared), (tx) => pub.listPublicItems(tx, {}, { limit: 50 }));
+  ok("public listing leaves out the share", same(publicList.items.map((i) => i.id), [pubi]));
+  const autosaved = await as(user(A), (tx) =>
+    q.saveItemContent(tx, { ownerId: A, id: shared }, { title: "shared", markdown: "autosaved text", tags: [] }),
+  );
+  ok("owner autosaves", autosaved.ok, autosaved);
+  const reread = await as(reading(B, shared), (tx) => readShared(tx, shared));
+  ok("recipient reads the autosave next", reread?.markdown === "autosaved text", reread?.markdown);
+  for (const [why, viewer] of [
+    ["anonymous", { kind: "anonymous", sharedItem: shared } as unknown as Viewer],
+    ["beside a link key", { kind: "user", userId: B, linkKey: itemKey(shared), sharedItem: shared } as Viewer],
+    ["not an id", reading(B, "not-an-id")],
+  ] as const) {
+    try {
+      await as(viewer, (tx) => readShared(tx, shared));
+      failures.push(`a shared item ${why}: not refused`);
+    } catch (error) {
+      if (!(error instanceof ViewerError)) failures.push(`a shared item ${why}: ${String(error)}`);
+    }
+  }
   const reach = await as(user(B), (tx) => pub.findReachable(tx, shared, { ownerId: B }));
   ok("findReachable does not open a share", reach === undefined);
   const byShareKey = await as(user(B, itemKey(shared)), (tx) => pub.findByKey(tx, itemKey(shared), { ownerId: B }));
@@ -356,6 +401,8 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   ok("revoked: share row gone", (await rows(user(B), "select item_id as id from item_share")).length === 0);
   ok("revoked: item gone", !(await rows(user(B), "select id from item")).includes(shared));
   ok("revoked: loadItems", (await as(user(B), (tx) => q.loadItems(tx, [shared]))).length === 0);
+  ok("revoked: the reading page", (await as(reading(B, shared), (tx) => readShared(tx, shared))) === undefined);
+  ok("revoked: no passages on it", !(await rows(reading(B, shared), "select item_id as id from item_passage")).includes(shared));
   const tagsAfter = await rows(user(B), "select id from tag");
   ok("revoked: its tags gone", tagsAfter.length === 2, tagsAfter.length);
   ok("revoked: passages gone", !(await rows(user(B), "select item_id as id from item_passage")).includes(shared));
@@ -366,6 +413,12 @@ export async function runMatrix(admin: Connection, app: Connection): Promise<str
   await admin.sql`update "user" set disabled_at = now() where id = ${USERS.b}`;
   ok("disabled user", (await resolveIdentity(app.db, identity(SUBJECTS.b))) === undefined);
   await denied("disabled user: enter_viewer", rows(user(B), "select id from item"));
+  // A share made before its recipient was disabled opens nothing to them.
+  // (Selected: a weakened policy may have let the item be deleted by now.)
+  await admin.sql`insert into item_share (item_id, owner_id, recipient_id)
+    select id, owner_id, ${USERS.b} from item where id = ${shared} on conflict do nothing`;
+  await denied("disabled recipient: the reading page", as(reading(B, shared), (tx) => readShared(tx, shared)));
+  await admin.sql`delete from item_share where item_id = ${shared}`;
   ok("disabled user: not shared with", !(await as(user(A), (tx) => grantShare(tx, shared, "ben"))));
   await admin.sql`update "user" set disabled_at = null where id = ${USERS.b}`;
 
