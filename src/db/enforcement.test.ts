@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 
 import { appUrl, ensureAppLogin } from "../../scripts/app-login";
@@ -15,6 +15,7 @@ import { createOwner, findOwner, findOwnerByEmail, ownerExists, ownerStore, setO
 import { itemKey } from "@/lib/public-url";
 import { updateSite } from "@/lib/site";
 
+import { VERCEL_IDLE_TIMEOUT } from "./idle-release";
 import { assertSafeRole } from "./role-safety";
 import { item, itemEmbedding, site, user, verificationToken } from "./schema";
 import { seedUsers, USERS } from "./testing/matrix";
@@ -188,6 +189,91 @@ describe.skipIf(!ADMIN_URL)("the served app as selah_app", { timeout: SLOW }, ()
       }
     });
     const migratedLater = () => migrated("late", "0010_item_save_token");
+
+    // GitHub #62. Vercel keeps an instance awake for what is passed to
+    // waitUntil, and then may suspend it, with its timers, at once. This stands
+    // in for Vercel's request context, which @vercel/functions reads, and
+    // looks at the database the moment every hold has settled.
+    describe("on Vercel", () => {
+      const CONTEXT = Symbol.for("@vercel/request-context");
+      const context = globalThis as typeof globalThis & { [CONTEXT]?: { get(): object } };
+      let holds: Promise<unknown>[] = [];
+      beforeEach(() => {
+        holds = [];
+        context[CONTEXT] = { get: () => ({ waitUntil: (promise: Promise<unknown>) => void holds.push(promise) }) };
+      });
+      afterEach(() => {
+        delete context[CONTEXT];
+      });
+      const open = async () =>
+        (
+          await adminSql()<{ state: string }[]>`
+            select state from pg_stat_activity
+            where datname = ${name} and usename = 'selah_app' and application_name = 'selah-app'`
+        ).map((row) => row.state);
+      const suspended = async () => {
+        // Until no hold is left: work ending inside a hold adds another.
+        for (let settled = 0; settled < holds.length; settled = holds.length) await Promise.all(holds);
+      };
+      const vercel = () => load({ VERCEL: "1", SELAH_APP_DATABASE_URL: derivedUrl(name) });
+
+      it("closes every idle connection before the instance may be suspended, and none in use", async () => {
+        const app = await vercel();
+        try {
+          const who = sql`select current_user as role, session_user as login,
+            nullif(current_setting('selah.user_id', true), '') as id`;
+          // Longer than the idle timeout, beside short work that ends first.
+          const slow = Promise.resolve(
+            app.publicDb().execute(sql`select pg_sleep(${VERCEL_IDLE_TIMEOUT + 1.5}) is null as slept`),
+          );
+          const quick = await Promise.all(
+            Array.from({ length: 6 }, (_, i) => (i % 2 ? app.ownerDb({ id: A }) : app.publicDb()).execute(who)),
+          );
+          expect(quick.map(([row]) => row)).toEqual(
+            Array.from({ length: 6 }, (_, i) =>
+              i % 2 ? { role: "selah_user", login: "selah_app", id: A } : { role: "selah_anon", login: "selah_app", id: null },
+            ),
+          );
+          expect((await open()).length).toBeGreaterThan(1);
+          // The quick work's holds settle while the slow query still runs.
+          await Promise.all(holds);
+          expect(await open()).toEqual(["active"]);
+          expect(await slow).toEqual([{ slept: false }]);
+
+          await suspended();
+          expect(await open()).toEqual([]);
+
+          // After it, a new connection, as whoever asks, and released again.
+          const [after] = await app.ownerDb({ id: A }).execute(who);
+          expect(after).toEqual({ role: "selah_user", login: "selah_app", id: A });
+          await expect(app.publicDb().execute(sql`select 1 / 0`)).rejects.toThrow();
+          await suspended();
+          expect(await open()).toEqual([]);
+        } finally {
+          await unload();
+        }
+      });
+
+      it("holds nothing anywhere else", async () => {
+        const app = await load({ SELAH_APP_DATABASE_URL: derivedUrl(name) });
+        try {
+          await app.publicDb().execute(sql`select 1`);
+          expect(holds).toEqual([]);
+        } finally {
+          await unload();
+        }
+        // On Vercel, but outside a request (a build, the startup check).
+        delete context[CONTEXT];
+        const outside = await vercel();
+        try {
+          await outside.checkCredentials();
+          await outside.publicDb().execute(sql`select 1`);
+          expect(holds).toEqual([]);
+        } finally {
+          await unload();
+        }
+      });
+    });
   });
 
   describe("each service", () => {

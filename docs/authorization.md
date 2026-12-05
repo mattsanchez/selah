@@ -187,8 +187,20 @@ docker rm -f selah-authz
 ## Hosted mode
 
 `SELAH_HOSTED=1` is for a server that must never hold the migrating login (Vercel with Supabase).
-It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full` (with [`SELAH_DATABASE_CA`](#verified-tls-to-the-database), if set, valid); uses a pool of two; closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
+It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full` (with [`SELAH_DATABASE_CA`](#verified-tls-to-the-database), if set, valid); uses a pool of two whose connections close after 20 seconds idle ([on Vercel](#idle-connections-on-vercel), 5); closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
 Run migrations from an operator's machine, with `SELAH_HOSTED=1` so that they leave `selah_app`'s password to the operator.
+
+### Idle connections on Vercel
+
+A Vercel function instance is suspended between invocations, timers and all, so a pool's idle timeout cannot close its connections while it is, and each one keeps a slot of Supabase's session pooler ([#62](https://github.com/mattsanchez/selah/issues/62)).
+Where Vercel sets `VERCEL=1`, `src/db/idle-release.ts` closes them first: the idle timeout is 5 seconds, and after each transaction, failed or not, the instance is kept awake with Vercel's documented [`waitUntil`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package#waituntil) until the timeout and a second have passed (never past the invocation's deadline), so that postgres.js closes what is idle itself.
+Nothing closes a connection in use, and a closed one is opened again on the next query, which enters its role as every query does.
+
+- Vercel's own `attachDatabasePool` does this for `pg` and other pools with events. It refuses postgres.js (`Unsupported database pool type`, `@vercel/functions` 3.12.1).
+- Each instance therefore stays awake about 6 seconds after its last query, which Fluid compute counts as instance time.
+- Outside a request (the startup check, a build), and anywhere but Vercel, nothing is held and nothing changes.
+
+`src/db/enforcement.test.ts` shows it with a stand-in for Vercel's request context: when every hold has settled no connection of the app is open, a query longer than the idle timeout is not cut short, and without the holds idle connections stay. **Not yet shown on Vercel itself.**
 
 ### Verified TLS to the database
 
@@ -210,7 +222,7 @@ Hosted Supabase was not used; these need checking on a real project before the p
 - Supabase's default privileges are set `FOR ROLE postgres` and `FOR ROLE supabase_admin`. The migration revokes the Data API roles' defaults for the role that runs it, but cannot change `supabase_admin`'s. Turn the Data API off and check that `anon`, `authenticated` and `service_role` hold nothing on `public` after migrating.
 - `vector` lives in Supabase's `extensions` schema. On a stand-in, a viewer then finds it only if `selah_app`'s `search_path` includes that schema: [pilot setup](pilot.md#set-up-the-real-pilot), step 4.
 - `sslmode=verify-full` against Supabase's own CA, given by `SELAH_DATABASE_CA` (rehearsed with a CA of our own, not on Supabase or Vercel), and `selah_app.<ref>` as the pooler's user name.
-- Vercel: whether a failed startup check stops a function (queries are refused either way), cold starts, and how many instances' pools of two fit a Free project's connection limit.
+- Vercel: whether a failed startup check stops a function (queries are refused either way), cold starts, and whether [idle connections now close](#idle-connections-on-vercel) there.
 - The round trips a query takes between Vercel and Supabase.
 - The Supavisor session pooler, and `current_user <> session_user` behaving as here behind it.
 - Supabase's own Postgres build (15 or 17) and its `postgres` role's exact attributes.

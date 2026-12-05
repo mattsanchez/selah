@@ -199,7 +199,7 @@ On Vercel (Hobby, Fluid compute, `iad1`), deployed with the CLI from `main`, wit
 
 - The production domain was `<project>-<suffix>.vercel.app`: `<project>.vercel.app` was someone else's. Use the address Vercel assigns, in `SELAH_URL`, the Site URL and the redirect allowlist.
 - `pilot env` passed; `pilot site` passed, so the functions reach the database with `SELAH_DATABASE_CA` alone. `/items`, `/api/account` and `/auth/callback` were `private` and missed Vercel's cache; HTTP was redirected to HTTPS with HSTS. A deployment's own URL asked for a Vercel login.
-- After about 20 requests the pooler refused more clients (`EMAXCONNSESSION`, pool size 15): feeds answered 500 and health 503 until the pool size was raised. Idle connections of suspended instances stay open: [#62](https://github.com/mattsanchez/selah/issues/62).
+- After about 20 requests the pooler refused more clients (`EMAXCONNSESSION`, pool size 15): feeds answered 500 and health 503 until the pool size was raised. Idle connections of suspended instances stay open: [#62](https://github.com/mattsanchez/selah/issues/62). The app now [closes them before an instance may be suspended](authorization.md#idle-connections-on-vercel); not yet retested here.
 - Hobby keeps runtime logs for an hour: read them during the checks by hand, not after.
 
 
@@ -267,7 +267,8 @@ Vercel's [function](https://vercel.com/docs/functions/limitations) and [environm
 | `verify-full` with Supabase's CA, on the operator's machine | steps 3 and 10 |
 | The same on Vercel, with `SELAH_DATABASE_CA` | steps 7 and 8: `pilot site`, whose health check queries the database |
 | `selah_app.<ref>` through the session pooler, and the app's role check behind it | `pilot check` |
-| How many instances' pools of two a Free project takes; cold starts; round trips | Not in the documentation read for this page. Watch during the checks by hand |
+| That idle connections close on Vercel: none of `selah_app`'s left in `pg_stat_activity` a few seconds after a burst | [#62](https://github.com/mattsanchez/selah/issues/62)'s burst, then `select count(*) from pg_stat_activity where usename = 'selah_app'` as the migrator. Rehearsed locally only |
+| Cold starts; round trips | Not in the documentation read for this page. Watch during the checks by hand |
 | Whether a failed startup check stops a function | Not covered. Queries are refused either way |
 | The project's JWKS, its version of Auth, only one provider on | `pilot auth`. Passing it is not a sign-in: the checks by hand are |
 | Redirect allowlist, Site URL, manual linking off, the hook | Dashboard, by hand. The checks by hand show the hook |

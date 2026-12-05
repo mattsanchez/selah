@@ -131,21 +131,23 @@ type Options = Parameters<postgres.TransactionSql["unsafe"]>[2];
 // A Db over `pool` whose every query and transaction starts with `enter` (or
 // with nothing but the clean-up, for the login role itself). It stands in for
 // the postgres.js client under Drizzle, so there is no way round it to the
-// pool from the handle. `ready` is awaited before anything is sent.
-function scopedDb(pool: Db, enter: Query | undefined, ready: () => Promise<void>): Db {
+// pool from the handle. Each transaction runs inside `guard`, which sends
+// nothing itself: ./app.ts's checks the login before it, and on Vercel keeps
+// the instance awake after it until idle connections have closed.
+function scopedDb(pool: Db, enter: Query | undefined, guard: Guard): Db {
   const client = (pool as Db & { $client?: postgres.Sql }).$client;
   if (!client) throw new ViewerError("Not a connection pool");
 
-  const begin = async <T>(work: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> => {
-    await ready();
-    const result = await client.begin(async (tx) => {
-      await tx.unsafe(CLEAN);
-      if (enter) await tx.unsafe(enter.text, enter.params);
-      // Boxed: postgres.js would otherwise look inside an array it is given.
-      return { value: await work(tx) };
+  const begin = <T>(work: (tx: postgres.TransactionSql) => Promise<T>): Promise<T> =>
+    guard(async () => {
+      const result = await client.begin(async (tx) => {
+        await tx.unsafe(CLEAN);
+        if (enter) await tx.unsafe(enter.text, enter.params);
+        // Boxed: postgres.js would otherwise look inside an array it is given.
+        return { value: await work(tx) };
+      });
+      return (result as { value: T }).value;
     });
-    return (result as { value: T }).value;
-  };
 
   const scoped = {
     options: client.options,
@@ -164,32 +166,36 @@ function scopedDb(pool: Db, enter: Query | undefined, ready: () => Promise<void>
   return drizzle(scoped as unknown as postgres.Sql, { schema });
 }
 
-const always = async () => {};
+// Runs one transaction on a scoped handle, with what has to come before and
+// after it.
+export type Guard = <T>(transaction: () => Promise<T>) => Promise<T>;
+
+const always: Guard = (transaction) => transaction();
 
 // `pool`, as `viewer`. `pool` must be logged in as `selah_app`.
-export function viewerDb(pool: Db, viewer: Viewer, ready = always): Db {
+export function viewerDb(pool: Db, viewer: Viewer, guard = always): Db {
   const { userId, linkKey, sharedItem } = viewerParameters(viewer);
   return scopedDb(
     pool,
     { text: "select selah.enter_viewer($1::uuid, $2::text, $3::uuid)", params: [userId, linkKey, sharedItem] },
-    ready,
+    guard,
   );
 }
 
 // `pool`, as one of the app's services.
-export function serviceDb(pool: Db, service: Service, ready = always): Db {
+export function serviceDb(pool: Db, service: Service, guard = always): Db {
   const ownerId = "ownerId" in service ? service.ownerId : null;
   if (ownerId !== null && !UUID.test(ownerId)) throw new ViewerError("Not an owner");
   return scopedDb(
     pool,
     { text: "select selah.enter_service($1::text, $2::uuid)", params: [service.service, ownerId] },
-    ready,
+    guard,
   );
 }
 
 // `pool`, as the bare login role: it can call the selah functions and read no table.
-export function loginDb(pool: Db, ready = always): Db {
-  return scopedDb(pool, undefined, ready);
+export function loginDb(pool: Db, guard = always): Db {
+  return scopedDb(pool, undefined, guard);
 }
 
 // Runs `work` in one transaction as `viewer`. `pool` must never be a
