@@ -50,6 +50,7 @@
     "@tiptap/react": "3.31.4",
     "@tiptap/starter-kit": "3.31.4",
     "@tiptap/suggestion": "3.31.4",
+    "@vercel/functions": "3.12.1",
     "drizzle-orm": "^0.45.4",
     "fflate": "0.8.2",
     "jose": "6.2.12",
