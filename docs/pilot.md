@@ -2,7 +2,7 @@
 
 How to set up the hosted pilot (two invited people, Vercel and Supabase Free, sample data only) and check it, and how to rehearse that on one machine first.
 
-**Steps 1 to 5 have run on a real Supabase Free project (2026-12-05); no Vercel deployment or real sign-in provider has been used yet.**
+**Steps 1 to 8 have run on a real Supabase Free project and a Vercel Hobby deployment (2026-12-05), except Google: no real sign-in, invite or user yet.**
 The [rehearsals](#rehearse-on-one-machine) have run. What the real project showed is [below](#what-the-real-project-showed).
 
 This page has the order of work. The settings themselves are in [social sign-in](social-sign-in.md) and in [database authorization](authorization.md#hosted-mode).
@@ -120,7 +120,7 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
    - Download its CA certificate (Database settings, SSL Configuration) and turn on "Enforce SSL on incoming connections".
    - [Turn the Data API off](https://supabase.com/docs/guides/api/securing-your-api).
    - [Move to asymmetric signing keys](https://supabase.com/docs/guides/auth/signing-keys): migrate the JWT secret, then rotate to the new key. Tokens signed with the legacy secret are refused.
-2. **Connect through the session pooler** (shared pooler, port 5432). A Free project's direct connection is IPv6 only; [the shared pooler is IPv4](https://supabase.com/docs/guides/database/connecting-to-postgres). The user names are `postgres.<ref>` and `selah_app.<ref>`. Do not use the transaction pooler (6543): with postgres.js it [can return mismatched rows](https://supabase.com/docs/guides/database/postgres-js), which row-level security cannot prevent.
+2. **Connect through the session pooler** (shared pooler, port 5432). Raise its pool size from the default 15 (Database settings, Connection pooling; 40 on the pilot): each Vercel instance holds its own connections, and [at 15 the site failed](https://github.com/mattsanchez/selah/issues/62). A Free project's direct connection is IPv6 only; [the shared pooler is IPv4](https://supabase.com/docs/guides/database/connecting-to-postgres). The user names are `postgres.<ref>` and `selah_app.<ref>`. Do not use the transaction pooler (6543): with postgres.js it [can return mismatched rows](https://supabase.com/docs/guides/database/postgres-js), which row-level security cannot prevent.
 3. **Migrate**, in the migrator shell:
    ```sh
    export NODE_EXTRA_CA_CERTS=/path/to/the-ca.crt
@@ -194,6 +194,14 @@ On a new Free project in `us-east-1`, 2026-12-05, through its Management API:
 - The Data API: the project's exposed schemas set to none. `pilot auth` passed "no table".
 - Reading the Data API's settings from the Management API returns the legacy JWT secret. Revoke the legacy key before anything reads them, or keep their output out of logs.
 - After steps 1 to 5: `pilot audit` passed, and `pilot storage` measured 25.5 MB, 18.0 MB of it the pilot's database.
+
+On Vercel (Hobby, Fluid compute, `iad1`), deployed with the CLI from `main`, with Production-only variables:
+
+- The production domain was `<project>-<suffix>.vercel.app`: `<project>.vercel.app` was someone else's. Use the address Vercel assigns, in `SELAH_URL`, the Site URL and the redirect allowlist.
+- `pilot env` passed; `pilot site` passed, so the functions reach the database with `SELAH_DATABASE_CA` alone. `/items`, `/api/account` and `/auth/callback` were `private` and missed Vercel's cache; HTTP was redirected to HTTPS with HSTS. A deployment's own URL asked for a Vercel login.
+- After about 20 requests the pooler refused more clients (`EMAXCONNSESSION`, pool size 15): feeds answered 500 and health 503 until the pool size was raised. Idle connections of suspended instances stay open: [#62](https://github.com/mattsanchez/selah/issues/62).
+- Hobby keeps runtime logs for an hour: read them during the checks by hand, not after.
+
 
 ## Provider-specific settings
 
