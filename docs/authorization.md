@@ -200,7 +200,7 @@ Nothing closes a connection in use, and a closed one is opened again on the next
 - Each instance therefore stays awake about 6 seconds after its last query, which Fluid compute counts as instance time.
 - Outside a request (the startup check, a build), and anywhere but Vercel, nothing is held and nothing changes.
 
-`src/db/enforcement.test.ts` shows it with a stand-in for Vercel's request context: when every hold has settled no connection of the app is open, a query longer than the idle timeout is not cut short, and without the holds idle connections stay. **Not yet shown on Vercel itself.**
+`src/db/enforcement.test.ts` shows it with a stand-in for Vercel's request context: when every hold has settled no connection of the app is open, a query longer than the idle timeout is not cut short, and without the holds idle connections stay. **Observed on Vercel, 2026-12-05**, through Supabase's session pooler: the backends a burst used ended with `DISCARD ALL` about 5 seconds after their last statement. A count of 0 is the wrong test there, because the pooler keeps backends. Evidence and bounds are in [the pilot](pilot.md#connection-release-through-the-session-pooler).
 
 ### Verified TLS to the database
 
@@ -213,17 +213,16 @@ Nothing closes a connection in use, and a closed one is opened again on the next
 
 `SELAH_DATABASE_CA` applies to the app's login (`SELAH_APP_DATABASE_URL`) only: the served app, `pnpm pilot check`, and the check of that login after migrating. Migrations and the other commands of the migrating role do not read it. Set, it must be PEM certificates and nothing else, and the URL must have `sslmode=verify-full` and one host: otherwise a hosted server does not start, and no install sends a query. Errors name the variable and quote neither the certificate nor the URL. Unset or blank, nothing changes. Docker Compose does not pass it to the app.
 
-This was checked with a local TLS Postgres 17 and `next start` (including a server certificate from an untrusted CA, which is refused), and `pnpm e2e:hosted` runs on such a server, but not on Vercel or Supabase.
+This was checked with a local TLS Postgres 17 and `next start` (including a server certificate from an untrusted CA, which is refused), and `pnpm e2e:hosted` runs on such a server. On 2026-12-05 the real Supabase project and Vercel were checked with `SELAH_DATABASE_CA` alone: [what the real project showed](pilot.md#what-the-real-project-showed).
 
 ## Not covered yet
 
-Hosted Supabase was not used; these need checking on a real project before the pilot. The [pilot runbook](pilot.md) has the order of work and the checks.
+Some of these were checked on a real Supabase project and Vercel on 2026-12-05 (see the links); the rest need checking before the pilot. The [pilot runbook](pilot.md) has the order of work and the checks.
 
 - Supabase's default privileges are set `FOR ROLE postgres` and `FOR ROLE supabase_admin`. The migration revokes the Data API roles' defaults for the role that runs it, but cannot change `supabase_admin`'s. Turn the Data API off and check that `anon`, `authenticated` and `service_role` hold nothing on `public` after migrating.
 - `vector` lives in Supabase's `extensions` schema. On a stand-in, a viewer then finds it only if `selah_app`'s `search_path` includes that schema: [pilot setup](pilot.md#set-up-the-real-pilot), step 4.
-- `sslmode=verify-full` against Supabase's own CA, given by `SELAH_DATABASE_CA` (rehearsed with a CA of our own, not on Supabase or Vercel), and `selah_app.<ref>` as the pooler's user name.
-- Vercel: whether a failed startup check stops a function (queries are refused either way), cold starts, and whether [idle connections now close](#idle-connections-on-vercel) there.
+- Vercel: whether a failed startup check stops a function (queries are refused either way), and cold starts. Whether [idle connections close](#idle-connections-on-vercel) there was observed on 2026-12-05, with its bounds in [the pilot](pilot.md#connection-release-through-the-session-pooler).
 - The round trips a query takes between Vercel and Supabase.
-- The Supavisor session pooler, and `current_user <> session_user` behaving as here behind it.
+- The Supavisor session pooler beyond what [the pilot](pilot.md#connection-release-through-the-session-pooler) observed on 2026-12-05: its client slots, other pool sizes, and signed-in traffic. `current_user <> session_user` behind it: `pilot check` passed through it that day (14 pass).
 - Supabase's own Postgres build (15 or 17) and its `postgres` role's exact attributes.
 - Fetching the signing keys from a real project's JWKS endpoint (`supabaseJwks`; Supabase's Auth server in a container has been), key rotation, and a project still on the legacy shared secret, whose tokens are all refused.

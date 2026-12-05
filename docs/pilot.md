@@ -181,7 +181,7 @@ openssl s_client -starttls postgres -connect <pooler host>:5432 </dev/null 2>/de
 - Vercel's [Node.js runtime](https://vercel.com/docs/functions/runtimes/node-js) and [environment variable](https://vercel.com/docs/environment-variables) pages, as read on 2026-12-03, document no way to give a function a CA file. A deployment's variables may total 64 KB.
 - So the app takes the PEM from `SELAH_DATABASE_CA` and hands it to postgres.js ([verified TLS](authorization.md#verified-tls-to-the-database)). It is then the only authority trusted for the database: when Supabase changes its CA, set the new one (or both, one after the other, while it changes) and redeploy.
 
-Rehearsed locally only: `src/lib/database-tls.test.ts` (the driver against a made-up server) and `pnpm e2e:hosted` (a scratch Postgres with TLS and a CA of the harness's own) show the right CA accepted, and a wrong CA and a wrong host name refused. **Not validated: Supabase's real CA with this code, `selah_app.<ref>` through the pooler, or any Vercel function.** Steps 8 and 10 settle those.
+Rehearsed locally only: `src/lib/database-tls.test.ts` (the driver against a made-up server) and `pnpm e2e:hosted` (a scratch Postgres with TLS and a CA of the harness's own) show the right CA accepted, and a wrong CA and a wrong host name refused. **Since checked on the real project and on Vercel, 2026-12-05:** see [what the real project showed](#what-the-real-project-showed).
 
 ## What the real project showed
 
@@ -199,8 +199,32 @@ On Vercel (Hobby, Fluid compute, `iad1`), deployed with the CLI from `main`, wit
 
 - The production domain was `<project>-<suffix>.vercel.app`: `<project>.vercel.app` was someone else's. Use the address Vercel assigns, in `SELAH_URL`, the Site URL and the redirect allowlist.
 - `pilot env` passed; `pilot site` passed, so the functions reach the database with `SELAH_DATABASE_CA` alone. `/items`, `/api/account` and `/auth/callback` were `private` and missed Vercel's cache; HTTP was redirected to HTTPS with HSTS. A deployment's own URL asked for a Vercel login.
-- After about 20 requests the pooler refused more clients (`EMAXCONNSESSION`, pool size 15): feeds answered 500 and health 503 until the pool size was raised. Idle connections of suspended instances stay open: [#62](https://github.com/mattsanchez/selah/issues/62). The app now [closes them before an instance may be suspended](authorization.md#idle-connections-on-vercel); not yet retested here.
+- After about 20 requests the pooler refused more clients (`EMAXCONNSESSION`, pool size 15): feeds answered 500 and health 503 until the pool size was raised. Idle connections of suspended instances stay open: [#62](https://github.com/mattsanchez/selah/issues/62). The app now [closes them before an instance may be suspended](authorization.md#idle-connections-on-vercel). Retested on 2026-12-05 at pool size 40, not 15: [connection release](#connection-release-through-the-session-pooler).
 - Hobby keeps runtime logs for an hour: read them during the checks by hand, not after.
+
+### Connection release through the session pooler
+
+Hosted acceptance of the [idle-connection fix](authorization.md#idle-connections-on-vercel) on 2026-12-05: commit `33240ea` on `main`, deployed to Vercel with the CLI from a clean archive, with the database through Supabase's session pooler.
+
+**The expectation was wrong.** A count of `selah_app` backends in `pg_stat_activity` does not fall to 0 through the session pooler. The pooler keeps the Postgres backend after its client leaves, and runs `DISCARD ALL` on it. Judge a backend by its last statement: `DISCARD ALL` means it was released.
+
+Observed:
+
+- `pnpm pilot site` passed 16 of 16. `pnpm pilot check` as `selah_app`, with `SELAH_DATABASE_CA` alone, passed 14; its 2 failures were expected (placeholder user IDs, nobody enrolled).
+- Calibration: one `selah_app` client of ours. While connected, its backend showed our query; after it disconnected, the same backend showed `DISCARD ALL`.
+- Two bursts of 30 requests at concurrency 5 (health, home, RSS, Atom, sitemap) returned 60 of 60 with 200. In the second burst, 13 released backends each took 5.00 s from the app's last statement to `DISCARD ALL` (minimum, median and maximum alike). No backend the burst used stayed held.
+- Afterwards all 17 `selah_app` backends were idle, and 15 ended in `DISCARD ALL`. The other 2 belonged to the pre-fix deployment.
+- Control: those 2 pre-fix backends, opened by a health request before the fix, were still held more than five minutes later.
+- All 17 had TLS on the pooler-to-Postgres hop (`pg_stat_ssl`).
+
+Bounds:
+
+- Pooler client slots were not read directly. Release is inferred from the calibrated marker.
+- The app-to-pooler hop does not appear in `pg_stat_ssl`. It rests on `verify-full`, the fail-closed startup rules and passing health checks.
+- Anonymous traffic only: no signed-in requests and no load test. The pool size was 40; a pool size of 15 was not retested.
+- Runtime logs were not read.
+
+Google and the two real accounts are still pending: the pilot is not complete.
 
 
 ## Provider-specific settings
@@ -265,9 +289,9 @@ Vercel's [function](https://vercel.com/docs/functions/limitations) and [environm
 | pgvector in `extensions` | Reproduced on the stand-in, fixed by step 4. Confirm with `pilot check` |
 | Whether `postgres` may run steps 3 and 4, and its attributes; the Postgres version | steps 3 and 4. CI covers Postgres 16 and 17 |
 | `verify-full` with Supabase's CA, on the operator's machine | steps 3 and 10 |
-| The same on Vercel, with `SELAH_DATABASE_CA` | steps 7 and 8: `pilot site`, whose health check queries the database |
-| `selah_app.<ref>` through the session pooler, and the app's role check behind it | `pilot check` |
-| That idle connections close on Vercel: none of `selah_app`'s left in `pg_stat_activity` a few seconds after a burst | [#62](https://github.com/mattsanchez/selah/issues/62)'s burst, then `select count(*) from pg_stat_activity where usename = 'selah_app'` as the migrator. Rehearsed locally only |
+| The same on Vercel, with `SELAH_DATABASE_CA` | steps 7 and 8: `pilot site`, whose health check queries the database. Passed 16 of 16 on 2026-12-05 |
+| `selah_app.<ref>` through the session pooler, and the app's role check behind it | `pilot check`. Passed 14 on 2026-12-05, the 2 expected failures aside (nobody enrolled) |
+| That idle connections are released on Vercel: the backends a burst used end with `DISCARD ALL` a few seconds after their last statement. **Not a count of 0** through the session pooler, which keeps backends | [#62](https://github.com/mattsanchez/selah/issues/62)'s burst, then `pg_stat_activity` as the migrator, reading each backend's last statement. **Observed 2026-12-05**, at pool size 40 and anonymous traffic only: [connection release](#connection-release-through-the-session-pooler) |
 | Cold starts; round trips | Not in the documentation read for this page. Watch during the checks by hand |
 | Whether a failed startup check stops a function | Not covered. Queries are refused either way |
 | The project's JWKS, its version of Auth, only one provider on | `pilot auth`. Passing it is not a sign-in: the checks by hand are |
