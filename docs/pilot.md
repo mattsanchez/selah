@@ -2,8 +2,8 @@
 
 How to set up the hosted pilot (two invited people, Vercel and Supabase Free, sample data only) and check it, and how to rehearse that on one machine first.
 
-**No Supabase project, Vercel deployment or real sign-in provider has been used.**
-The [rehearsals](#rehearse-on-one-machine) have run; the [setup on real services](#set-up-the-real-pilot) has not, and creating its accounts needs the owner's go-ahead.
+**Steps 1 to 5 have run on a real Supabase Free project (2026-12-05); no Vercel deployment or real sign-in provider has been used yet.**
+The [rehearsals](#rehearse-on-one-machine) have run. What the real project showed is [below](#what-the-real-project-showed).
 
 This page has the order of work. The settings themselves are in [social sign-in](social-sign-in.md) and in [database authorization](authorization.md#hosted-mode).
 
@@ -155,6 +155,15 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
    ```
    `env` checks the shell it runs in, not Vercel: compare the two by hand. `site` is what shows that Vercel itself reaches the database: its health check queries it.
 9. **Invite the two people** from the migrator shell, which for this also needs `SELAH_HOSTED=1`, `SELAH_URL` and the three sign-in variables: `pnpm accounts invite <email> --owner --handle <handle>` for one and `pnpm accounts invite <email> --handle <handle>` for the other. After both have accepted, `pnpm accounts users` has their ids. The `--owner` invite is what makes the site's owner, whose public posts are the only ones [the site lists](authorization.md#what-the-public-site-lists): until it is accepted the front page and feeds are empty, whoever else has joined.
+   Only after step 8 passes, and only for the two addresses the owner has confirmed, each of which the provider must list as a tester while its consent screen is in testing:
+   ```sh
+   # migrator shell, plus: SELAH_HOSTED=1 SELAH_URL SELAH_SUPABASE_URL SELAH_SUPABASE_PUBLISHABLE_KEY SELAH_SIGN_IN_PROVIDER
+   pnpm accounts invites                                          # nothing open yet
+   pnpm accounts invite <A's address> --owner --handle <a> --days 2
+   pnpm accounts invite <B's address> --handle <b> --days 2
+   pnpm accounts invites                                          # the two, for the right provider
+   ```
+   Each prints its link once and sends nothing: give each link to that person only, yourself. A link made with the wrong `SELAH_URL` leads nowhere: `pnpm accounts revoke <invite id>` and make it again. Without all five variables `invite` refuses and writes nothing.
 10. **Run the preflight** in the runtime shell, then the [checks by hand](#checks-by-hand):
     ```sh
     pnpm pilot check --users <A>,<B>
@@ -173,6 +182,18 @@ openssl s_client -starttls postgres -connect <pooler host>:5432 </dev/null 2>/de
 - So the app takes the PEM from `SELAH_DATABASE_CA` and hands it to postgres.js ([verified TLS](authorization.md#verified-tls-to-the-database)). It is then the only authority trusted for the database: when Supabase changes its CA, set the new one (or both, one after the other, while it changes) and redeploy.
 
 Rehearsed locally only: `src/lib/database-tls.test.ts` (the driver against a made-up server) and `pnpm e2e:hosted` (a scratch Postgres with TLS and a CA of the harness's own) show the right CA accepted, and a wrong CA and a wrong host name refused. **Not validated: Supabase's real CA with this code, `selah_app.<ref>` through the pooler, or any Vercel function.** Steps 8 and 10 settle those.
+
+## What the real project showed
+
+On a new Free project in `us-east-1`, 2026-12-05, through its Management API:
+
+- Its session pooler's host was `aws-2-us-east-1.pooler.supabase.com`, not `aws-0` or `aws-1`: take it from the project's own connection settings. The chain was the one [above](#the-databases-certificate-authority). The CA from the dashboard's download verified it; without `SELAH_DATABASE_CA`, or with another authority, `pilot check` refused (`self-signed certificate in certificate chain`). By address instead of name, and with `sslmode=disable` once SSL was enforced, `psql` was refused.
+- `selah_app.<ref>` connected over the session pooler with TLS 1.3, not superuser, not bypassing RLS. `pilot check` passed everything that needs no enrolled user.
+- pgvector was in `public`: step 4's `search_path` line was not needed.
+- The project already signed with an ES256 key; the legacy HS256 key was "previously used" and was then revoked, and the legacy API keys turned off.
+- The Data API: the project's exposed schemas set to none. `pilot auth` passed "no table".
+- Reading the Data API's settings from the Management API returns the legacy JWT secret. Revoke the legacy key before anything reads them, or keep their output out of logs.
+- After steps 1 to 5: `pilot audit` passed, and `pilot storage` measured 25.5 MB, 18.0 MB of it the pilot's database.
 
 ## Provider-specific settings
 
