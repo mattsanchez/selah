@@ -51,7 +51,7 @@ export function SettingsForm({ site, translations, aiKeys }: SettingsFormProps) 
           error={errors.title}
         />
         <Field
-          label="Handle"
+          label="Site handle"
           name="handle"
           type="text"
           required
@@ -60,7 +60,7 @@ export function SettingsForm({ site, translations, aiKeys }: SettingsFormProps) 
           spellCheck={false}
           defaultValue={values.handle ?? site.handle}
           error={errors.handle}
-          hint="Lowercase letters, digits and hyphens."
+          hint="Lowercase letters, digits and hyphens. Feeds name this site handle as the author of its posts. Named sharing uses your account handle instead."
         />
         <SelectField
           label="Default translation"
