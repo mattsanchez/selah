@@ -24,6 +24,7 @@ What reads as whom:
 | Password and emailed-link sign-in | `selah_auth` |
 | AI keys and Ask's limit (also for anonymous meaning search), first-boot progress | `selah_config` |
 | Saving settings, Ask's saved answers and count | `selah_admin`, for the owner |
+| People (`/settings/people`): accounts, invites, disabling a member | the signed-in owner, calling one `selah.people_*` function ([below](#people)) |
 | Embedding the Bible from Settings | `selah_job`, for the owner; the owner's posts as the owner |
 
 ### Cutting over
@@ -123,6 +124,17 @@ How the policies are built:
 
 Public and unlisted posts have no published copy: an autosave of one is what visitors see next.
 
+## People
+
+The install owner's People page (`/settings/people`, from Settings and the owner's bar) does in the browser what `pnpm accounts` does with the migrating login: lists accounts and invites, makes a member's invite and shows its link once, revokes an open invite, and disables or enables a member. It is the install owner's alone (`requireInstallOwner`, a 404 for a member), and every action checks again.
+
+- **As the owner, not a service.** Each read and write is one call, as the signed-in owner's viewer (`ownerDb`), of a definer function in `drizzle/0017_people_admin.sql`: `selah.people_users`, `selah.people_invites`, `selah.people_invite`, `selah.people_revoke_invite` and `selah.people_set_disabled`. Each first calls `selah.require_site_owner()`, which refuses with 42501 unless the transaction's viewer is the install's owner and not disabled. Only `selah_user` may call them, and no one may call `selah.require_site_owner` directly. No table privilege or policy changes: no viewer can read another user's row or an invite, and no service role reaches any of it.
+- **What it shows**: each account's handle, email, role and whether it is disabled; each invite's email, handle, provider and state, and who accepted it. Never a code or its hash, a password hash, an identity, or anything anyone wrote.
+- **No lock-out.** Only a member can be disabled, never the owner, whoever asks; an invite made here is always a member's. Making, promoting or transferring the owner, and deleting an account, are not in the app.
+- **Invites** are validated as `pnpm accounts invite` validates them (`src/lib/identity/invites.ts`), and refused when someone has the email or the handle, or another person's open invite has the handle. The database bounds the expiry to 30 days. A new invite to the same person replaces their open one, under an advisory lock, so of several at once the last is the one that works; one racing `pnpm accounts invite` (which takes no lock) is refused and changes nothing. The link is in the action's answer alone: not in any page, log or cache, and only its hash is kept. **No email is sent.**
+- **Disabling** holds from the member's next request: their sessions stop resolving and `selah.enter_viewer` refuses them. Their writing is kept. Disabling twice keeps the first time; enabling lets their sessions work again.
+- **Caching.** The page is rendered per request as `private, no-cache, no-store`, like every signed-in page.
+
 ## What the public site lists
 
 The public site is its owner's. A hosted install's members can publish, and their public posts are readable by anyone at their own addresses, but are in none of the site's listings.
@@ -159,7 +171,7 @@ RLS contains a forgotten `WHERE` or a wrong id. It does not contain arbitrary SQ
 
 ## Tests
 
-`src/db/enforcement.test.ts` covers the cutover as `selah_app`: the app's own functions through each handle (sign-in, setup race, settings, Ask, embedding, drafts, unlisted links, anonymous reads), every service against every table, the refusal of unsafe and missing credentials, pooled reuse, and upgrades. `src/db/enrollment.test.ts` covers invites and sign-in sessions the same way. `e2e/credentials.spec.ts` checks the running app's logins in `pg_stat_activity`.
+`src/db/enforcement.test.ts` covers the cutover as `selah_app`: the app's own functions through each handle (sign-in, setup race, settings, Ask, embedding, drafts, unlisted links, anonymous reads), every service against every table, the refusal of unsafe and missing credentials, pooled reuse, and upgrades. `src/db/enrollment.test.ts` covers invites and sign-in sessions the same way, and `src/db/people.test.ts` the [People](#people) functions: the owner's results, every other viewer, service and the login role refused, a disabled owner refused, validation, replacement under concurrency, revoking, and disabling a member but never the owner. `e2e/credentials.spec.ts` checks the running app's logins in `pg_stat_activity`.
 
 `src/db/authorization.test.ts` runs against a real Postgres, as real roles:
 

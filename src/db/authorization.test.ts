@@ -255,6 +255,13 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "link_key", definer: false, callers: ["selah_anon", "selah_user"] },
         { name: "owner_exists", definer: true, callers: ["selah_app"] },
         { name: "owns_tag", definer: true, callers: ["selah_user"] },
+        // The owner's People page: each checks for the install's owner itself.
+        { name: "people_invite", definer: true, callers: ["selah_user"] },
+        { name: "people_invites", definer: true, callers: ["selah_user"] },
+        { name: "people_revoke_invite", definer: true, callers: ["selah_user"] },
+        { name: "people_set_disabled", definer: true, callers: ["selah_user"] },
+        { name: "people_users", definer: true, callers: ["selah_user"] },
+        { name: "require_site_owner", definer: true, callers: [] },
         { name: "resolve_identity", definer: true, callers: ["selah_app"] },
         { name: "resolve_local_session", definer: true, callers: ["selah_app"] },
         { name: "resolve_session", definer: true, callers: ["selah_app"] },

@@ -41,7 +41,7 @@ Steps 3 and 4 happen again on every request. A cookie Selah sealed and a token S
 
 ## Invites
 
-An operator makes them with the migrating login, and these settings:
+The install's owner makes members' invites on the **People** page (`/settings/people`, from Settings), revokes them and disables or enables members there: see [authorization.md](authorization.md#people). It shows each link once, and sends no email. An operator can do the same, and make the owner's own invite, with the migrating login and these settings:
 
 ```sh
 pnpm accounts invite ana@example.org            # prints a link, once; 7 days, or --days 1 to 30
@@ -84,13 +84,14 @@ Supabase's HTTP API is called directly (`src/lib/identity/supabase.ts`, four cal
 - **If the database cannot be reached when signing out**, the browser forgets the session, but a copy of its cookie would work until its token expires. It may still be refreshed if Supabase could not be reached either.
 - **A refresh that crosses a sign-in** on the same browser can put the earlier, ended session's cookie back. The person is then signed out, and not someone else.
 - **An invite is as safe as the email address** at the provider: whoever can sign in to the provider with that address, verified, and has the link, can accept it. The account is then theirs by subject, whatever becomes of the address.
-- **There is no page to manage accounts** and no way to change which identity a user has.
+- **The People page** manages members only: there is no way in the app to make, promote or replace the owner, delete an account, or change which identity a user has.
 
 ## Tests
 
 | What | Where |
 | :--- | :--- |
 | Enrollment as `selah_app` on a real Postgres: wrong identity, replay, concurrency, expiry, disabled users, no claiming by email, every other role refused, the hook | `src/db/enrollment.test.ts` (`pnpm test:authz`) |
+| The People page's functions: owner only, validation, concurrency, no lock-out | `src/db/people.test.ts` (`pnpm test:authz`) |
 | Tokens, cookies, configuration, redirects, what the API's answers are taken to mean | `src/lib/identity/*.test.ts`, `src/lib/env.test.ts`, `src/lib/safe-path.test.ts` |
 | The whole of it in a browser, and the [pilot's checks](pilot.md#the-commands) against it | `e2e/hosted/` (`pnpm e2e:hosted`) |
 

@@ -120,6 +120,13 @@
       "when": 1796338133592,
       "tag": "0016_named_reader_access",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1796914447115,
+      "tag": "0017_people_admin",
+      "breakpoints": true
     }
   ]
 }

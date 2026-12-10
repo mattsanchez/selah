@@ -4,12 +4,10 @@ import type { Db } from "../src/db/client";
 import { invite, user, userIdentity } from "../src/db/schema";
 import type { SocialSignIn } from "../src/lib/env";
 import { inviteCodeHash, newInviteCode } from "../src/lib/identity/invite-code";
-import { emailError, handleError, normalizeEmail, normalizeHandle } from "../src/lib/settings/validate";
+import { inviteExpiry, inviteState, validateInvite } from "../src/lib/identity/invites";
 
 // What an operator does about the accounts of a hosted install, as the
 // migrating role (scripts/accounts.ts). Nothing here is imported by the app.
-
-export const MAX_INVITE_DAYS = 30;
 
 type Project = Pick<SocialSignIn, "issuer" | "provider">;
 
@@ -20,17 +18,11 @@ export async function createInvite(
   { issuer, provider }: Project,
   input: { email: string; role: "owner" | "member"; days: number; handle?: string },
 ): Promise<{ code: string; email: string; expiresAt: Date }> {
-  const email = normalizeEmail(input.email);
-  const problem = emailError(email);
-  if (problem) throw new Error(problem);
-  if (!Number.isInteger(input.days) || input.days < 1 || input.days > MAX_INVITE_DAYS) {
-    throw new Error(`An invite is good for 1 to ${MAX_INVITE_DAYS} days.`);
-  }
-  const handle = input.handle === undefined ? null : normalizeHandle(input.handle);
-  const badHandle = handle === null ? undefined : handleError(handle);
-  if (badHandle) throw new Error(badHandle);
+  const valid = validateInvite(input);
+  if (!valid.ok) throw new Error(valid.errors.email ?? valid.errors.days ?? valid.errors.handle);
+  const { email, handle } = valid.value;
   const code = newInviteCode();
-  const expiresAt = new Date(Date.now() + input.days * 24 * 3600_000);
+  const expiresAt = inviteExpiry(input.days);
   await db.transaction(async (tx) => {
     // Accepting would be refused for either; say so now.
     const [taken] = await tx.select({ id: user.id }).from(user).where(eq(user.email, email));
@@ -85,7 +77,7 @@ export async function listInvites(db: Db) {
   return rows.map(({ expiresAt, revokedAt, acceptedAt, ...row }) => ({
     ...row,
     expires: expiresAt.toISOString(),
-    state: acceptedAt ? "accepted" : revokedAt ? "revoked" : expiresAt < new Date() ? "expired" : "open",
+    state: inviteState({ acceptedAt, revokedAt, expiresAt }),
   }));
 }
 
