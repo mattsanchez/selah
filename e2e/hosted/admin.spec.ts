@@ -237,6 +237,89 @@ test("does nothing for a member who replays the owner's actions", async ({ brows
   await neds.context().close();
 });
 
+test("changes the site's title, handle and default translation, which the public pages then show", async ({ browser }) => {
+  const visitor = await (await browser.newContext()).newPage();
+  const row = () =>
+    withSql((sql) => sql`select title, handle, default_translation_id as translation from public.site where id = 1`).then(
+      ([found]) => ({ ...found }),
+    );
+  const before = await row();
+  const after = { title: `Renamed ${olu.login}`, handle: `site-${olu.login.slice(-8)}`, translation: "web" };
+  expect(before.translation).not.toBe(after.translation);
+
+  // What the owner's browser sends to save, for the member to send again.
+  let saving: Request | undefined;
+  const save = async (values: typeof before) => {
+    await owner.goto("/settings");
+    await owner.getByLabel("Site title").fill(values.title);
+    await owner.getByLabel("Handle").fill(values.handle);
+    await owner.getByLabel("Default translation").selectOption(values.translation);
+    const sent = owner.waitForRequest((request) => request.method() === "POST" && !!request.headers()["next-action"]);
+    await owner.getByRole("button", { name: "Save settings" }).click();
+    saving = await sent;
+    await expect(owner.getByText("Settings saved.")).toBeVisible();
+  };
+
+  // Every anonymous route that carries one of the three.
+  const shows = async ({ title, handle, translation }: typeof before) => {
+    await visitor.goto("/");
+    await expect(visitor.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    await expect(visitor).toHaveTitle(title);
+    for (const path of ["/atom.xml", "/rss.xml"]) {
+      const xml = await (await visitor.request.get(path)).text();
+      expect(xml, path).toMatch(new RegExp(`<title[^>]*>${title}</title>`));
+    }
+    expect(await (await visitor.request.get("/atom.xml")).text()).toContain(`<name>${handle}</name>`);
+    await visitor.goto("/read/john-3.16");
+    await expect(visitor.locator("[data-passage]")).toHaveAttribute("data-passage", translation);
+  };
+
+  await shows(before);
+  try {
+    await save(after);
+    expect(await row()).toEqual(after);
+    // Still there when the page is read again.
+    await owner.reload();
+    await expect(owner.getByLabel("Site title")).toHaveValue(after.title);
+    await expect(owner.getByLabel("Handle")).toHaveValue(after.handle);
+    await expect(owner.getByLabel("Default translation")).toHaveValue(after.translation);
+    await shows(after);
+
+    // A signed-in member who sends the owner's save changes nothing.
+    const member = await (await browser.newContext()).newPage();
+    await enroll(member, person("sam"));
+    expect((await member.request.get("/settings")).status()).toBe(404);
+    const request = saving!;
+    const headers = await request.allHeaders();
+    await save(before);
+    const replay = (as: Page) =>
+      as.request.post(request.url(), {
+        headers: {
+          "next-action": headers["next-action"],
+          "content-type": headers["content-type"],
+          accept: headers.accept ?? "text/x-component",
+        },
+        data: request.postDataBuffer() ?? Buffer.alloc(0),
+        maxRedirects: 0,
+      });
+    expect((await replay(member)).status()).toBe(404);
+    expect(await row()).toEqual(before);
+    await shows(before);
+    // The same request does save when the owner sends it: it was the sender
+    // that was refused, not the replay.
+    expect((await replay(owner)).status()).toBe(200);
+    expect(await row()).toEqual(after);
+    await member.context().close();
+  } finally {
+    // The other specs share this site.
+    await withSql(
+      (sql) => sql`update public.site set title = ${before.title}, handle = ${before.handle},
+        default_translation_id = ${before.translation} where id = 1`,
+    );
+    await visitor.context().close();
+  }
+});
+
 test("logs no invite code or invitee's email", async () => {
   const zed = person("zed");
   const link = await inviteOnPage(zed, `zed-${zed.login.slice(-8)}`);
