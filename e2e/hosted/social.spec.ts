@@ -384,19 +384,7 @@ test.describe("where a sign-in leads", () => {
 });
 
 test.describe("the install", () => {
-  test("has an owner by invite, whose settings no member reaches", async ({ page, browser }) => {
-    const olu = person("olu");
-    await enroll(page, olu, "owner");
-    await page.goto("/settings");
-    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-
-    const members = await (await browser.newContext()).newPage();
-    await enroll(members, person("ana"));
-    await expect(members.getByRole("link", { name: "Settings" })).toHaveCount(0);
-    expect((await members.request.get("/settings")).status()).toBe(404);
-    expect((await members.request.get("/export")).status()).toBe(200);
-    await members.context().close();
-  });
+  // The install's owner, and what only they reach: e2e/hosted/admin.spec.ts.
 
   test("has no local sign-in, setup or session", async ({ page }) => {
     await page.goto("/sign-in");

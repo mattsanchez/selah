@@ -56,9 +56,14 @@ export async function OwnerBar() {
           My items
         </Link>
         {settings ? (
-          <Link href="/settings" className={link}>
-            Settings
-          </Link>
+          <>
+            <Link href="/settings" className={link}>
+              Settings
+            </Link>
+            <Link href="/settings/people" className={link}>
+              People
+            </Link>
+          </>
         ) : (
           // The export is in Settings, which are the install owner's alone.
           <a href="/export" className={link}>
