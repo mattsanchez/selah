@@ -252,7 +252,7 @@ test("changes the site's title, handle and default translation, which the public
   const save = async (values: typeof before) => {
     await owner.goto("/settings");
     await owner.getByLabel("Site title").fill(values.title);
-    await owner.getByLabel("Handle").fill(values.handle);
+    await owner.getByLabel("Site handle", { exact: true }).fill(values.handle);
     await owner.getByLabel("Default translation").selectOption(values.translation);
     const sent = owner.waitForRequest((request) => request.method() === "POST" && !!request.headers()["next-action"]);
     await owner.getByRole("button", { name: "Save settings" }).click();
@@ -281,7 +281,7 @@ test("changes the site's title, handle and default translation, which the public
     // Still there when the page is read again.
     await owner.reload();
     await expect(owner.getByLabel("Site title")).toHaveValue(after.title);
-    await expect(owner.getByLabel("Handle")).toHaveValue(after.handle);
+    await expect(owner.getByLabel("Site handle", { exact: true })).toHaveValue(after.handle);
     await expect(owner.getByLabel("Default translation")).toHaveValue(after.translation);
     await shows(after);
 
