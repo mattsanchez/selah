@@ -2,3 +2,9 @@ allowBuilds:
   esbuild: true
   sharp: true
   unrs-resolver: true
+# next-auth 5.0.0-beta.32 and @auth/core 0.41.3 name nodemailer 7 or 8 as an
+# optional peer, for their Nodemailer provider, which Selah does not use
+# (src/auth.ts has its own, over src/lib/email). Every 8.x has open advisories.
+peerDependencyRules:
+  allowedVersions:
+    nodemailer: "10"
