@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page, type Request } from "@playwright/test";
 
-import { APP_URL, LOG } from "../../scripts/e2e-hosted-config";
+import { APP_URL, AUTH_URL, DB, HOSTED_SECRET, LOG, PUBLISHABLE_KEY } from "../../scripts/e2e-hosted-config";
 import { account, authorize, enroll, expectNoAccess, openInvite, person, signIn, usersAt, withSql, type Person } from "./people";
 
 // The install's owner, made by `pnpm accounts invite --owner` as on a real
@@ -326,4 +326,38 @@ test("logs no invite code or invitee's email", async () => {
   const log = readFileSync(LOG, "utf8");
   expect(log).not.toContain(new URL(link).hash.slice(1));
   expect(log).not.toContain(zed.email);
+});
+
+// Site status (/settings/status), as the same one owner.
+test("shows the owner the site's status, and no one else", async ({ browser }) => {
+  await owner.goto("/settings");
+  await owner.getByRole("link", { name: "View site status" }).click();
+  await expect(owner).toHaveURL(`${APP_URL}/settings/status`);
+  // Read as selah_app, over verified TLS.
+  await expect(owner.locator("[data-status='database']")).toContainText("Reachable");
+  await expect(owner.locator("[data-status='storage']")).toContainText(/\d(\.\d)? [MG]B/);
+  await expect(owner.locator("[data-status='sign-in']")).toContainText("People sign in with GitHub");
+  await expect(owner.locator("[data-status='translations']")).toContainText("BSB");
+
+  const response = await owner.request.get("/settings/status");
+  expect(response.headers()["cache-control"]).toContain("private");
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  const html = await response.text();
+  for (const value of [PUBLISHABLE_KEY, HOSTED_SECRET, DB.password, AUTH_URL]) expect(html).not.toContain(value);
+
+  const members = await (await browser.newContext()).newPage();
+  await enroll(members, person("uma"));
+  const anonymous = await (await browser.newContext()).newPage();
+  // The document, and what the router would fetch.
+  for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
+    const path = headers.RSC ? "/settings/status?_rsc=1" : "/settings/status";
+    const refused = await members.request.get(path, { headers });
+    expect(await refused.text()).not.toContain("data-status");
+    if (!headers.RSC) expect(refused.status()).toBe(404);
+    const signedOut = await anonymous.request.get(path, { headers, maxRedirects: 0 });
+    expect(signedOut.status()).not.toBe(200);
+    expect(await signedOut.text()).not.toContain("data-status");
+  }
+  await members.context().close();
+  await anonymous.context().close();
 });

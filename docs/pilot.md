@@ -267,7 +267,7 @@ Stop the pilot if anyone reads or changes something of the other's: disable the 
 
 ## Storage and the Free plan
 
-`pnpm pilot storage` adds up `pg_database_size` of each database it may measure, and lists the largest tables of the connected one.
+The owner's Site status page (`/settings/status`) shows the size of the app's own database. `pnpm pilot storage` adds up `pg_database_size` of each database it may measure, and lists the largest tables of the connected one.
 On the scratch database, seeded once, on 2026-11-29: **14.9 MB** for the pilot's database, 5.9 MB of it verses; 29.3 MB with the cluster's two other databases.
 Seeding a second time rewrites the verses, and it measured 20.6 MB until Postgres reuses the space.
 A real project also has Supabase's own schemas, so measure it after step 5 and compare with its dashboard. Do not run a full import for the pilot.
