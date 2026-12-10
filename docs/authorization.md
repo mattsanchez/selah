@@ -135,6 +135,10 @@ The install owner's People page (`/settings/people`, from Settings and the owner
 - **Disabling** holds from the member's next request: their sessions stop resolving and `selah.enter_viewer` refuses them. Their writing is kept. Disabling twice keeps the first time; enabling lets their sessions work again.
 - **Caching.** The page is rendered per request as `private, no-cache, no-store`, like every signed-in page.
 
+## Site status
+
+`/settings/status` (from Settings) is the install owner's alone (`requireInstallOwner`, a 404 for a member) and only reads. It adds no function, grant, endpoint or credential: it runs `select 1 from site`, `pg_database_size(current_database())` and a verse count per translation as the anonymous viewer (`publicDb`), and reads which kind of sign-in is configured. It shows no setting's value but the provider's name and no error text, and is rendered per request as `private, no-store`. Each check that fails or takes over 5 seconds shows as unknown. When the database cannot say who is asking, the page shows only that it could not check.
+
 ## What the public site lists
 
 The public site is its owner's. A hosted install's members can publish, and their public posts are readable by anyone at their own addresses, but are in none of the site's listings.

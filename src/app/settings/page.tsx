@@ -82,6 +82,21 @@ export default async function SettingsPage() {
         </Link>
       </section>
 
+      <section aria-labelledby="status-heading" className="mt-12 space-y-3">
+        <h2 id="status-heading" className="font-serif text-2xl tracking-tight">
+          Site status
+        </h2>
+        <p className="text-sm text-stone-600 dark:text-stone-400">
+          Whether the database answers, how much it holds, how people sign in and which Bibles are loaded.
+        </p>
+        <Link
+          href="/settings/status"
+          className="inline-flex h-10 items-center rounded-md border border-stone-300 px-4 text-sm font-medium hover:bg-stone-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-500 dark:border-stone-700 dark:hover:bg-stone-800"
+        >
+          View site status
+        </Link>
+      </section>
+
       <section aria-labelledby="ask-heading" className="mt-12 space-y-4">
         <h2 id="ask-heading" className="font-serif text-2xl tracking-tight">
           Ask
