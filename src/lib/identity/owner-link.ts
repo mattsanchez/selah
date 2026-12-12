@@ -98,4 +98,22 @@ export function hostedSetup(input: {
   return { state: "unusable", link: input.link ?? "unknown" };
 }
 
+// --- Recovering the owner (drizzle/0019_owner_recovery.sql) ---
+
+// What /setup shows for a link's code once the site has its owner: a recovery
+// link's state, or, for any other code (a spent setup link's too), that setup
+// is done. A failure is "unavailable", never "complete".
+export type OwnerRecovery =
+  | { state: "complete" }
+  | { state: "usable" }
+  | { state: "unusable"; link: "used" | "revoked" | "expired" }
+  | { state: "unavailable"; reason: "database" };
+
+export function ownerRecovery(link: OwnerLinkState | Error): OwnerRecovery {
+  if (link instanceof Error) return { state: "unavailable", reason: "database" };
+  if (link === null) return { state: "complete" };
+  if (link === "open") return { state: "usable" };
+  return { state: "unusable", link };
+}
+
 export const isCodeHash = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);

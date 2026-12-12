@@ -16,7 +16,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:authz": "export SELAH_AUTHZ_REQUIRED=1 && vitest run --no-file-parallelism src/db/authorization.test.ts src/db/enforcement.test.ts src/db/enrollment.test.ts src/db/pilot.test.ts src/db/listings.test.ts src/db/people.test.ts src/db/first-owner.test.ts",
+    "test:authz": "export SELAH_AUTHZ_REQUIRED=1 && vitest run --no-file-parallelism src/db/authorization.test.ts src/db/enforcement.test.ts src/db/enrollment.test.ts src/db/pilot.test.ts src/db/listings.test.ts src/db/people.test.ts src/db/first-owner.test.ts src/db/owner-recovery.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/db-migrate.ts",
     "accounts": "tsx scripts/accounts.ts",

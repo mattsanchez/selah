@@ -217,6 +217,10 @@ export const invite = pgTable(
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
     acceptedBy: uuid("accepted_by").references(() => user.id, { onDelete: "set null" }),
+    // An owner's recovery link: the existing owner whose identity accepting
+    // it replaces (`pnpm pilot recover-owner`), rather than a new user. Gone
+    // with them (drizzle/0019_owner_recovery.sql).
+    rebindUser: uuid("rebind_user").references(() => user.id, { onDelete: "cascade" }),
   },
   (table) => [
     // One invite at a time that could still be accepted.
@@ -232,6 +236,8 @@ export const invite = pgTable(
     check("invite_not_blank", sql`${table.issuer} <> '' and ${table.provider} <> '' and ${table.email} <> ''`),
     check("invite_email_lowercase", sql`${table.email} = lower(${table.email})`),
     check("invite_handle_format", sql`${table.handle} ~ '^[a-z0-9](-?[a-z0-9]){0,29}$' and length(${table.handle}) <= 30`),
+    // Only an owner's link recovers, and it keeps the owner's handle.
+    check("invite_rebind_owner", sql`${table.rebindUser} is null or (${table.role} = 'owner' and ${table.handle} is null)`),
   ],
 );
 

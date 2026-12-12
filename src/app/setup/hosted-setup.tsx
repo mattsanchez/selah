@@ -9,6 +9,7 @@ import { getSiteTitle } from "@/lib/site";
 import { ForgetLinkCode } from "./forget-link-code";
 import { hostedSetupState } from "./hosted-state";
 import { OwnerLinkSetup } from "./owner-link-setup";
+import { OwnerRecoverySetup } from "./owner-recovery";
 import { UnavailableSetup } from "./unavailable-setup";
 
 // src/app/auth/callback sends a sign-in begun here back with ?error=<kind>.
@@ -18,6 +19,15 @@ const NOTICES: Record<string, string> = {
   SignIn:
     "You were not signed in. Open the setup link again and try once more. If it keeps failing, ask the person who runs this site to issue a new setup link.",
   code: "That is not a setup link. Open the link you were given again.",
+};
+
+// The same, for a sign-in begun with the owner's recovery link: the site
+// already has its owner then.
+const RECOVERY_NOTICES: Record<string, string> = {
+  Invite:
+    "Signing in did not recover the owner's account. The link may have expired or been used, or be for another account than the one you signed in with, or that account may already belong to someone here. Open the link again to see which.",
+  SignIn: "You were not signed in. Open the recovery link again and try once more.",
+  code: "That is not a recovery link. Open the link you were given again.",
 };
 
 // Who is signed in, if the database can say: the page is shown either way.
@@ -46,8 +56,12 @@ export async function HostedSetup({ error }: { error?: string }) {
           <UnavailableSetup reason={state.reason} />
         </div>
       ) : state.state === "complete" ? (
-        <div className="mt-6 space-y-5" data-setup="complete">
-          <ForgetLinkCode />
+        <OwnerRecoverySetup
+          provider={signInProviderName(social!.provider)}
+          siteTitle={title}
+          signedInAs={who?.email}
+          notice={error ? (RECOVERY_NOTICES[error] ?? RECOVERY_NOTICES.SignIn) : undefined}
+        >
           <p>This site has its owner, and setup is done.</p>
           {who?.installOwner ? (
             <p>
@@ -64,7 +78,7 @@ export async function HostedSetup({ error }: { error?: string }) {
               is your site.
             </p>
           )}
-        </div>
+        </OwnerRecoverySetup>
       ) : (
         <OwnerLinkSetup
           provider={signInProviderName(social!.provider)}

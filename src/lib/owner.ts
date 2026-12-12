@@ -92,6 +92,13 @@ export async function ownerLinkState(db: Db, codeHash: string): Promise<OwnerLin
   return rows[0]?.state ?? null;
 }
 
+// The same for the owner's recovery link with this code hash: null when it is
+// none. See drizzle/0019_owner_recovery.sql.
+export async function recoveryLinkState(db: Db, codeHash: string): Promise<OwnerLinkState> {
+  const rows = await db.execute<{ state: OwnerLinkState }>(sql`select selah.recovery_link_state(${codeHash}) as state`);
+  return rows[0]?.state ?? null;
+}
+
 // Whether this user is the install's owner (and not disabled).
 export async function isInstallOwner(db: Db, userId: string): Promise<boolean> {
   const rows = await db.execute<{ active: boolean }>(sql`select selah.is_active_owner(${userId}::uuid) as active`);
