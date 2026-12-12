@@ -136,6 +136,38 @@ The code is after the link's `#`, which browsers send to no server. The page mov
 It then makes a **new** user and binds the identity to it. It never finds one: an email address says who may use an invite, and never who someone is. Moving existing writing to a social account is a later, explicit operation.
 Of several acceptances at once, the database lets one through. A refused one leaves the invite as it was.
 
+## Administration events
+
+From migration 0020 on, each change to who may have an account leaves one row in `public.admin_event`, written in the same transaction as the change, so a change that is refused or rolled back leaves none:
+
+| `event` | When |
+| :--- | :--- |
+| `invite_created`, `owner_link_created`, `recovery_link_created` | an invite is made: a member's, an owner's setup link, an owner's recovery link |
+| `invite_revoked` | an open invite is revoked, by hand or because a newer one to the same person (or a newer owner's link) took its place |
+| `account_disabled`, `account_enabled` | a user is turned away or let back in. Disabling someone already disabled is no event |
+| `owner_recovered` | an owner's recovery link is used |
+
+It covers every way these happen: the People page, `pnpm accounts`, `pnpm pilot owner` and `recover-owner`, accepting a link, and SQL typed by hand, because triggers on `invite` and `user` write it (`owner_recovered` is written by `selah.accept_invite`). Each row says:
+
+- **who**: `actor_kind` `site_owner` (or `member`) with `actor_user` when a signed-in viewer did it in the browser; `link_holder` with `actor_user` when it followed from someone using a recovery link, who is that owner; `operator` with no account when the migrating login did it. `db_login` is the database login either way (`selah_app` for the app);
+- **what to**: `target_user` and/or `target_invite`, by id. A recovery link's events name the owner too;
+- **when**: `occurred_at`.
+
+It keeps **ids only**: no email address, link code or its hash, issuer, subject, IP address or request. No ids are foreign keys, so an event outlives the account or invite it names. No app role can read or write it, no function hands it out, and Supabase's Data API roles have no access: only the migrating login sees it. It records nothing from before migration 0020, nor changes to settings or posts.
+
+**Reviewing an incident**, with the migrating login (`psql "$DATABASE_URL"`, as for `pnpm accounts`), in a read-only transaction:
+
+```sql
+begin read only;
+select e.occurred_at, e.event, e.actor_kind, e.actor_user, e.db_login, e.target_user, e.target_invite
+from public.admin_event e
+where e.occurred_at >= now() - interval '30 days'   -- the window under review
+order by e.occurred_at, e.id;
+rollback;
+```
+
+Who an id is: `pnpm accounts users` and `pnpm accounts invites` list them, or `select id, handle, role from public."user" where id = '…'`. Look up an address only when the incident needs it, and keep the output out of tickets and chat.
+
 ## Sessions
 
 - **In the browser**: Supabase's two tokens, encrypted with a key derived from `SELAH_SECRET`, in `__Host-` cookies that are `HttpOnly`, `Secure` and `SameSite=Lax`. No script can read them, and whoever reads the cookie file learns nothing from it, though they could use it. The provider's own tokens are dropped when they arrive. Changing `SELAH_SECRET` signs everyone out.
@@ -156,7 +188,7 @@ Supabase's HTTP API is called directly (`src/lib/identity/supabase.ts`, four cal
 - **An owner's link is as safe as the place it is sent**, for as long as it is open: whoever has it and can sign in to the provider as the address it names becomes the owner. Keep it short-lived and send it yourself. A recovery link is the same: whoever uses it **is** the owner from then on.
 - **Recovering with the same account is refused.** Selah cannot list or end the other sessions of an identity, so an owner whose account was compromised and then regained recovers with a different account. If it is certain that no one else holds it (the provider shows no other sessions and the password was changed), the operator may instead `pnpm accounts enable` the owner; any session of it that was not signed out then works again.
 - **Supabase's own sessions and users** for an old identity are not ended by Selah: they reach nothing here. The operator can delete that Supabase Auth user in the dashboard.
-- **What was done while compromised is not undone.** Selah keeps no record of who made an invite, changed a setting or a post. After recovering, review `pnpm accounts invites` and `users` (or People), revoke and disable what is not yours, and check Settings and your posts; restore from a backup if needed.
+- **What was done while compromised is not undone.** The [administration events](#administration-events) show which invites were made or revoked and who was disabled or enabled, and by whom; nothing records who changed a setting or a post. After recovering, review the events, `pnpm accounts invites` and `users` (or People), revoke and disable what is not yours, and check Settings and your posts; restore from a backup if needed.
 
 ## Tests
 
@@ -166,6 +198,7 @@ Supabase's HTTP API is called directly (`src/lib/identity/supabase.ts`, four cal
 | The People page's functions: owner only, validation, concurrency, no lock-out | `src/db/people.test.ts` (`pnpm test:authz`) |
 | The owner's setup link: one at a time, replay, expiry, wrong identity, concurrent issuing and accepting, what `selah_app` may ask, migrating installs with several open | `src/db/first-owner.test.ts` (`pnpm test:authz`) |
 | Recovering the owner: the same user and writing, old identities retired at once, bound identities refused, replay, expiry, replacement, concurrency, the People page's reach, what `selah_app` may ask | `src/db/owner-recovery.test.ts` (`pnpm test:authz`), each case with its own owner |
+| Administration events: one per change, from the People page, the operator's commands and a recovery, with who did it; nothing for what is refused, changes nothing or is rolled back; ids only; no app role may read, write or forge them | `src/db/admin-events.test.ts` (`pnpm test:authz`), and the People page's in `e2e/hosted/admin.spec.ts` |
 | The same in the browser, after every spec that shares the owner: the operator's command, a compromised owner disabled and recovered, the old browser and account turned away, replaced, expired and spent links, no code in the logs | `e2e/hosted/recover-owner.spec.ts` (`pnpm e2e:hosted`) |
 | `pnpm pilot owner` and hosted `/setup` in a browser: every state, the wrong account, the code kept out of the address, storage and logs | `e2e/hosted/first-owner.spec.ts` (`pnpm e2e:hosted`, before the other hosted specs) |
 | Tokens, cookies, configuration, redirects, what the API's answers are taken to mean | `src/lib/identity/*.test.ts`, `src/lib/env.test.ts`, `src/lib/safe-path.test.ts` |

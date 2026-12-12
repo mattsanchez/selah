@@ -209,7 +209,8 @@ test("does nothing for a member who replays the owner's actions", async ({ brows
 
   // Another member, signed in, sends the same.
   const eve = await (await browser.newContext()).newPage();
-  await enroll(eve, person("eve"));
+  const evePerson = person("eve");
+  await enroll(eve, evePerson);
   const replay = async (request: Request) => {
     const headers = await request.allHeaders();
     const response = await eve.request.post(request.url(), {
@@ -237,6 +238,22 @@ test("does nothing for a member who replays the owner's actions", async ({ brows
   await replay(inviting);
   // No new invite, and the owner's one is not replaced.
   expect(await invites()).toEqual(before);
+  // The trail (drizzle/0020_admin_events.sql) has what the owner did, as
+  // theirs, and nothing of what the member's replays tried.
+  const trail = await withSql((sql) => sql<{ event: string; actor_kind: string; owner: boolean }[]>`
+    select e.event, e.actor_kind, e.actor_user = (select id from public."user" where role = 'owner') as owner
+    from public.admin_event e
+    where e.target_user = ${nedId} or e.target_invite in (select id from public.invite where email = ${tom.email})
+    order by e.id`);
+  expect([...trail]).toEqual([
+    { event: "account_disabled", actor_kind: "site_owner", owner: true },
+    { event: "account_enabled", actor_kind: "site_owner", owner: true },
+    { event: "invite_created", actor_kind: "site_owner", owner: true },
+  ]);
+  expect(
+    await withSql((sql) => sql`select count(*)::int as n from public.admin_event
+      where actor_user = (select id from public."user" where email = ${evePerson.email})`.then(([row]) => row.n)),
+  ).toBe(0);
   await eve.context().close();
   await neds.context().close();
 });

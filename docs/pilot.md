@@ -200,7 +200,8 @@ pnpm pilot recover-owner <A's id> <new address>      # 48 hours; --days 1 to 7
 2. Give A the link yourself, by the channel you confirmed them on. It prints once; Selah sends nothing. Do not paste it into a ticket, chat log or shell history you keep.
 3. A opens it **signed out** (a private window is simplest), continues with the provider as the new address, and lands on Settings. From that moment every account A had before reaches nothing here, and A is enabled again.
 4. Check: `pnpm accounts users` shows A with 1 identity and the new address, not disabled; `pnpm accounts invites` shows the link `accepted`.
-5. Clean up what may have been done meanwhile. Selah keeps no record of who did what, so look at all of it:
+5. Clean up what may have been done meanwhile. The [administration events](social-sign-in.md#administration-events) show the invites made and revoked and who was disabled or enabled, and by whom, but not changes to settings or posts, so look at all of it:
+   - The events since the compromise may have begun, with the query there.
    - `pnpm accounts invites`: revoke every open invite A did not make (`pnpm accounts revoke <id>`).
    - `pnpm accounts users`: disable every member A does not know (`pnpm accounts disable <id>`). Nothing deletes an account; that is a later operation.
    - In the browser, as A: Settings (title, handle, translation), People, published posts and shares.
