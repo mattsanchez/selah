@@ -309,6 +309,139 @@ describe("normalizeTranslation", () => {
     ]);
   });
 
+  it("reads an inline heading as a speaker label on its own line (Song 1:4)", () => {
+    const build = (middle: unknown[]) =>
+      normalizeTranslation(
+        translation("SNG", {
+          number: 1,
+          content: [
+            {
+              type: "verse",
+              number: 4,
+              content: [
+                { text: "May the king bring me to his chambers.", poem: 2 },
+                ...(middle as never[]),
+                { text: "We will rejoice and delight in you;", poem: 1 },
+              ],
+            },
+          ],
+        }),
+        { translationId: "bsb" },
+      );
+    const inline = build([{ heading: "The Friends" }]);
+    expect(inline).toEqual(build(["The Friends", { lineBreak: true }]));
+    expect(inline[0].text).toBe(
+      "May the king bring me to his chambers.\nThe Friends\nWe will rejoice and delight in you;",
+    );
+  });
+
+  it("lifts the descriptive title and notes of Psalm 6:1 into a superscription", () => {
+    const content = (head: unknown[]) =>
+      normalizeTranslation(
+        translation("PSA", {
+          number: 6,
+          content: [
+            ...(head.length === 1
+              ? [{ type: "hebrew_subtitle" as const, content: head as never[] }]
+              : []),
+            {
+              type: "verse",
+              number: 1,
+              content: [
+                ...(head.length === 1 ? [] : (head as never[])),
+                ...(head.length === 1 ? [] : [{ lineBreak: true as const }]),
+                { text: "O LORD, do not rebuke me in Your anger", poem: 1 },
+                { text: "or discipline me in Your wrath.", poem: 2 },
+              ],
+            },
+          ],
+          footnotes: [{ noteId: 1, text: "title note" }],
+        }),
+        { translationId: "bsb" },
+      );
+    const lifted = content([
+      { text: "For the choirmaster.", descriptive: true },
+      { noteId: 1 },
+      { text: "A Psalm of David.", descriptive: true },
+    ]);
+    expect(lifted[0].headings).toEqual([
+      {
+        kind: "superscription",
+        text: "For the choirmaster. A Psalm of David.",
+        footnotes: [{ offset: 20, text: "title note" }],
+      },
+    ]);
+    expect(lifted[0].text).toBe(
+      "O LORD, do not rebuke me in Your anger\nor discipline me in Your wrath.",
+    );
+    // The same record as the old hebrew_subtitle form, apart from the break the
+    // lifted form keeps before the verse.
+    const old = content(["For the choirmaster. A Psalm of David."]);
+    expect(old[0].text).toBe(lifted[0].text);
+    expect(old[0].headings[0].text).toBe(lifted[0].headings[0].text);
+  });
+
+  it("leaves other descriptive text alone: Psalm 119, later verses, Zechariah", () => {
+    const psalm = (chapter: number, number: number) =>
+      normalizeTranslation(
+        translation("PSA", {
+          number: chapter,
+          content: [
+            {
+              type: "verse",
+              number,
+              content: [
+                { text: "ALEPH", descriptive: true },
+                { lineBreak: true },
+                { text: "Blessed are those.", poem: 1 },
+              ],
+            },
+          ],
+        }),
+        { translationId: "bsb" },
+      )[0];
+    expect(psalm(119, 1).headings).toEqual([]);
+    expect(psalm(5, 2).headings).toEqual([]);
+    expect(psalm(5, 2).text).toBe("ALEPH\nBlessed are those.");
+  });
+
+  it("skips the Psalter's book labels but keeps a psalm's own title", () => {
+    const [verse] = normalizeTranslation(
+      translation("PSA", {
+        number: 42,
+        content: [
+          { type: "hebrew_subtitle", content: ["Psalms 42–72"] },
+          { type: "verse", number: 1, content: [{ text: "As the deer pants.", poem: 1 }] },
+        ],
+      }),
+      { translationId: "bsb" },
+    );
+    expect(verse.headings).toEqual([]);
+    const [other] = normalizeTranslation(
+      translation("PSA", {
+        number: 43,
+        content: [
+          { type: "hebrew_subtitle", content: ["Psalms 42–72"] },
+          { type: "verse", number: 1, content: [{ text: "Vindicate me.", poem: 1 }] },
+        ],
+      }),
+      { translationId: "bsb" },
+    );
+    expect(other.headings).toEqual([{ kind: "superscription", text: "Psalms 42–72" }]);
+  });
+
+  it("fails clearly on an inline item it does not know", () => {
+    expect(() =>
+      normalizeTranslation(
+        translation("SNG", {
+          number: 1,
+          content: [{ type: "verse", number: 4, content: [{ speaker: "x" } as never] }],
+        }),
+        { translationId: "bsb" },
+      ),
+    ).toThrow('SNG 1:4: unknown inline item {"speaker":"x"}');
+  });
+
   it("turns the WEB's Psalm 119 stanza letters into section headings", () => {
     const content: Chapter["content"] = [{ type: "hebrew_subtitle", content: ["ALEPH"] }];
     for (let number = 1; number <= 9; number++) {

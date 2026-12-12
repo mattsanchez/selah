@@ -7,7 +7,9 @@ type InlineItem =
   | string
   | { text: string; poem?: number; descriptive?: boolean; wordsOfJesus?: boolean }
   | { noteId: number }
-  | { lineBreak: true };
+  | { lineBreak: true }
+  // A speaker label inside a verse, as in the Song of Songs ("The Friends").
+  | { heading: string };
 
 type ChapterItem =
   | { type: "heading"; content: string[] }
@@ -43,14 +45,51 @@ export type NormalizeOptions = {
 const CLOSING = /^[.,;:!?)\]”’—]/;
 const OPENING = /[(\[“‘—]$/;
 
-type TextItem = Exclude<InlineItem, string | { noteId: number } | { lineBreak: true }>;
+type TextItem = Extract<InlineItem, { text: string }>;
 
 const isNote = (item: InlineItem): item is { noteId: number } =>
   typeof item === "object" && "noteId" in item;
 const isLineBreak = (item: InlineItem): item is { lineBreak: true } =>
   typeof item === "object" && "lineBreak" in item;
+const isHeading = (item: InlineItem): item is { heading: string } =>
+  typeof item === "object" && "heading" in item;
+const isText = (item: InlineItem): item is TextItem =>
+  typeof item === "object" && "text" in item;
 const asText = (item: string | TextItem): TextItem =>
   typeof item === "string" ? { text: item } : item;
+
+// Reads an inline heading as the source used to write a speaker label: the
+// label on a line of its own, followed by a paragraph break.
+function expandHeadings(items: readonly InlineItem[]): InlineItem[] {
+  return items.flatMap((item): InlineItem[] =>
+    isHeading(item) ? [item.heading, { lineBreak: true }] : [item],
+  );
+}
+
+// The psalm titles of the BSB's build of November 2026 are the leading
+// descriptive text and notes of verse 1, up to the line break before the
+// verse. Returns how many items make up the title; 0 if there is none.
+function superscriptionLength(content: readonly InlineItem[]): number {
+  let length = 0;
+  while (length < content.length) {
+    const item = content[length];
+    if (!isNote(item) && !(isText(item) && item.descriptive)) break;
+    length++;
+  }
+  const hasText = content.slice(0, length).some((item) => !isNote(item));
+  const followed = content[length] !== undefined && isLineBreak(content[length]);
+  return hasText && followed ? length : 0;
+}
+
+// That build also gives each of the Psalter's five books a heading of its own
+// ("Psalms 1–41"). The pinned copy has none, so these are left out.
+const PSALTER_BOOKS: Readonly<Record<number, string>> = {
+  1: "Psalms 1–41",
+  42: "Psalms 42–72",
+  73: "Psalms 73–89",
+  90: "Psalms 90–106",
+  107: "Psalms 107–150",
+};
 
 // The poetic indent of a piece of text: 0 for prose, 1 and up for poetry.
 const levelOf = (item: TextItem): number => item.poem ?? 0;
@@ -94,7 +133,7 @@ export function flattenInline(
   let leadingBreak = false;
   let breakPending = false;
 
-  for (const item of items) {
+  for (const item of expandHeadings(items)) {
     if (isNote(item)) {
       const note = notes.get(item.noteId);
       if (note === undefined) throw new Error(`Missing footnote ${item.noteId}`);
@@ -107,6 +146,9 @@ export function flattenInline(
       continue;
     }
 
+    if (typeof item !== "string" && !isText(item)) {
+      throw new Error(`unknown inline item ${JSON.stringify(item)}`);
+    }
     const current = asText(item);
     const piece = current.text.replace(/\s+/g, " ").trim();
     if (piece === "") continue;
@@ -205,6 +247,13 @@ export function normalizeTranslation(
           levelBefore = undefined;
         } else if (item.type === "line_break") {
           breakBefore = true;
+        } else if (
+          item.type === "hebrew_subtitle" &&
+          book.id === "PSA" &&
+          item.content.length === 1 &&
+          item.content[0] === PSALTER_BOOKS[chapter.number]
+        ) {
+          continue;
         } else if (item.type === "hebrew_subtitle") {
           const { text, footnotes } = flattenInline(item.content, notes);
           pending.push({
@@ -214,7 +263,21 @@ export function normalizeTranslation(
           });
           levelBefore = undefined;
         } else if (item.type === "verse") {
-          const content = [...item.content];
+          let content = [...item.content];
+          const where = `${book.id} ${chapter.number}:${item.number}`;
+          if (book.id === "PSA" && !acrostic && item.number === 1) {
+            const length = superscriptionLength(content);
+            if (length > 0) {
+              const title = flattenInline(content.slice(0, length), notes);
+              pending.push({
+                kind: "superscription",
+                text: title.text,
+                ...(title.footnotes.length > 0 && { footnotes: title.footnotes }),
+              });
+              levelBefore = undefined;
+              content = content.slice(length);
+            }
+          }
           const next: Heading[] = [];
           for (;;) {
             const tail = content.at(-1);
@@ -223,8 +286,12 @@ export function normalizeTranslation(
             content.pop();
           }
 
-          const where = `${book.id} ${chapter.number}:${item.number}`;
-          const flat = flattenInline(content, notes);
+          let flat: FlatInline;
+          try {
+            flat = flattenInline(content, notes);
+          } catch (error) {
+            throw new Error(`${where}: ${(error as Error).message}`, { cause: error });
+          }
           let pilcrow = false;
           if (options.pilcrowParagraphs) {
             const mark = /^¶\s*/.exec(flat.text)?.[0].length ?? 0;
