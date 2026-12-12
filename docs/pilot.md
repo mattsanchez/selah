@@ -25,8 +25,8 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `SELAH_APP_DATABASE_URL`: `selah_app` | for `pnpm pilot check` | yes, Sensitive | the role's password |
 | `SELAH_SECRET` | | yes, Sensitive | |
 | `SELAH_DATABASE_CA`: the project's CA certificate, as PEM text. Public, not a secret | for `pnpm pilot check` | yes | where it is downloaded |
-| `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER` | for invites and checks | yes | |
-| `SELAH_URL`, `SELAH_HOSTED=1`, `AI_PROVIDER=none` | for invites and checks | yes | |
+| `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER`, `SELAH_URL` | for the owner's link and checks | yes | |
+| `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_HOSTED=1`, `AI_PROVIDER=none` | for checks and `pnpm accounts invite` | yes | |
 | The OAuth client's secret | | | provider settings only |
 | A secret or `service_role` API key | **not used** | **never** | |
 
@@ -44,6 +44,7 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `pnpm pilot identities --provider <p>` | migrator | Two made-up users, each by an invite accepted for an identity. Only on this machine, with no other users | scratch only |
 | `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold | no |
 | `pnpm pilot storage [--limit-mb 500]` | migrator | The databases' and largest tables' sizes. Fails at the limit | no |
+| `pnpm pilot owner <email> [--handle <h>] [--days 2]` | migrator, over verified TLS, with `SELAH_URL`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER` | Prints the site owner's setup link (`/setup#…`) once: 48 hours, 7 days at most. Replaces any earlier one; refuses once there is an owner. [The site's owner](social-sign-in.md#the-sites-owner) | one invite |
 | `pnpm pilot env` | runtime | The environment is complete for hosted mode and sign-in, with no migrating login | no |
 | `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, a share opens A's latest save to B on the reading page only, read only, until revoked, and the public listings hold the owner's posts only | in one transaction, always rolled back |
 | `pnpm pilot auth` | runtime | With the publishable key: asymmetric signing keys, only the one provider on, where the provider sends people back, no table from the Data API | no |
@@ -154,16 +155,17 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
    pnpm pilot env && pnpm pilot auth && pnpm pilot site
    ```
    `env` checks the shell it runs in, not Vercel: compare the two by hand. `site` is what shows that Vercel itself reaches the database: its health check queries it.
-9. **Invite the two people** from the migrator shell, which for this also needs `SELAH_HOSTED=1`, `SELAH_URL` and the three sign-in variables: `pnpm accounts invite <email> --owner --handle <handle>` for one and `pnpm accounts invite <email> --handle <handle>` for the other. After both have accepted, `pnpm accounts users` has their ids. The `--owner` invite is what makes the site's owner, whose public posts are the only ones [the site lists](authorization.md#what-the-public-site-lists): until it is accepted the front page and feeds are empty, whoever else has joined.
-   Only after step 8 passes, and only for the two addresses the owner has confirmed, each of which the provider must list as a tester while its consent screen is in testing:
+9. **Give the owner their setup link** from the migrator shell, the one command an operator runs for them. Only after step 8 passes, and only for the address the owner has confirmed, which Google must list as a test user while its consent screen is in testing:
    ```sh
-   # migrator shell, plus: SELAH_HOSTED=1 SELAH_URL SELAH_SUPABASE_URL SELAH_SUPABASE_PUBLISHABLE_KEY SELAH_SIGN_IN_PROVIDER
-   pnpm accounts invites                                          # nothing open yet
-   pnpm accounts invite <A's address> --owner --handle <a> --days 2
-   pnpm accounts invite <B's address> --handle <b> --days 2
-   pnpm accounts invites                                          # the two, for the right provider
+   # migrator shell (step 3: DATABASE_URL with ?sslmode=verify-full, NODE_EXTRA_CA_CERTS), plus:
+   export SELAH_URL=https://<the site> SELAH_SUPABASE_URL=https://<ref>.supabase.co SELAH_SIGN_IN_PROVIDER=google
+   pnpm pilot owner <A's address> --handle <a>  # 48 hours; --days 1 to 7
    ```
-   Each prints its link once and sends nothing: give each link to that person only, yourself. A link made with the wrong `SELAH_URL` leads nowhere: `pnpm accounts revoke <invite id>` and make it again. Without all five variables `invite` refuses and writes nothing.
+   It prints `https://<the site>/setup#<code>` once and sends nothing: give it to A only, yourself. A opens it, continues with Google as that address, and lands on Settings as the site's owner. From then on A needs no shell: **A invites B on the People page** (Settings, Manage people), with B's handle, and gives B that link. After both have accepted, People (or `pnpm accounts users`) has their ids.
+   - The owner is the one whose public posts [the site lists](authorization.md#what-the-public-site-lists): until A has accepted, the front page and feeds are empty, and `/setup` says the site is waiting for its owner.
+   - A wrong address or `SELAH_URL`, or a lost link: run the command again. The new link replaces the old one at once. Once A is the owner it refuses.
+   - Without a verified connection or one of the three settings it refuses and writes nothing. It does not need the publishable key or `SELAH_HOSTED`, and reads no `.env` file.
+   - `/setup#<code>` shows, before anyone signs in, whether the link is usable, used, replaced or expired. It shows "unavailable" when it cannot ask the database, and never takes that for "set up".
 10. **Run the preflight** in the runtime shell, then the [checks by hand](#checks-by-hand):
     ```sh
     pnpm pilot check --users <A>,<B>
@@ -249,6 +251,8 @@ The scripts sign no one in on a real service. With two real people on the deploy
 
 | Check | Expected | Automated locally by |
 | :--- | :--- | :--- |
+| A opens the owner's link and continues with Google | A lands on Settings as the owner; `/setup` then says the site is set up | `e2e/hosted/first-owner.spec.ts` |
+| The same link again, in another browser; then a Google account that is not a test user, with a new link | Refused: the first says the site is set up, the second is turned away by Google or by Selah, and A is still the one owner | the same, with GitHub |
 | Each accepts their invite, signs out and in again | One account each; `pnpm accounts users` agrees | `e2e/hosted/social.spec.ts` |
 | A third person, with no invite, signs in | Refused; no user in Supabase Auth either (this shows the hook is on) | the same |
 | Open the used invite as someone else | Refused | the same |

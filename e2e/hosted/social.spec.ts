@@ -389,9 +389,14 @@ test.describe("the install", () => {
   test("has no local sign-in, setup or session", async ({ page }) => {
     await page.goto("/sign-in");
     await expect(page.getByLabel("Password")).toHaveCount(0);
-    for (const path of ["/api/auth/session", "/api/auth/csrf", "/api/auth/signin", "/setup"]) {
+    for (const path of ["/api/auth/session", "/api/auth/csrf", "/api/auth/signin"]) {
       expect((await page.request.get(path)).status(), path).toBe(404);
     }
+    // /setup is where the owner's setup link leads (first-owner.spec.ts), with no form of its own.
+    await page.goto("/setup");
+    await expect(page.locator("[data-setup]")).toHaveAttribute("data-setup", "complete");
+    await expect(page.getByLabel("Password")).toHaveCount(0);
+    await expect(page.locator("input")).toHaveCount(0);
   });
 
   test("gives the browser no token, verifier or invite code, and logs none", async ({ page }) => {

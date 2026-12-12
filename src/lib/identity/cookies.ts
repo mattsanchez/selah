@@ -10,8 +10,9 @@ import { cookieKey } from "@/lib/secrets";
 // A signed-in session: Supabase's two tokens, and which session they are of.
 export type SealedSession = { access: string; refresh: string; sessionId: string };
 
-// A sign-in under way: from the button to the callback.
-export type SignInFlow = { verifier: string; next: string; invite?: string; startedAt: number };
+// A sign-in under way: from the button to the callback. `setup`: begun at
+// /setup with the owner's link, and so ended there if it fails.
+export type SignInFlow = { verifier: string; next: string; invite?: string; setup?: true; startedAt: number };
 
 const SESSION = "__Host-selah-session";
 const FLOW = "__Host-selah-sign-in";

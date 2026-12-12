@@ -2,6 +2,7 @@ import { parseArgs } from "node:util";
 
 import { publicUrl, socialSignIn } from "../src/lib/env";
 import { inviteLink } from "../src/lib/identity/invite-code";
+import { setupLink } from "../src/lib/identity/owner-link";
 import { connect } from "./db-connect";
 import { createInvite, listInvites, listUsers, revokeInvite, setDisabled } from "./invites";
 
@@ -9,6 +10,7 @@ import { createInvite, listInvites, listUsers, revokeInvite, setDisabled } from 
 // migrating role's DATABASE_URL: see docs/social-sign-in.md.
 const USAGE = `Usage:
   pnpm accounts invite <email> [--handle ana] [--days 7] [--owner]   make an invite and print its link, once
+                                                      (--owner: as \`pnpm pilot owner\`, at most 7 days)
   pnpm accounts invites                               list invites
   pnpm accounts revoke <invite id>
   pnpm accounts users                                 list users
@@ -42,7 +44,7 @@ async function run(): Promise<void> {
         handle: values.handle,
       });
       console.log(`For ${email}, with ${social.provider}, until ${expiresAt.toISOString()}:\n`);
-      console.log(`  ${inviteLink(publicUrl()!, code)}\n`);
+      console.log(`  ${(values.owner ? setupLink : inviteLink)(publicUrl()!, code)}\n`);
       console.log("It works once and is not shown again. Send it to them only.");
     } else if (command === "invites") console.table(await listInvites(db));
     else if (command === "users") console.table(await listUsers(db));

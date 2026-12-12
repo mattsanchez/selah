@@ -18,6 +18,12 @@ export default defineConfig({
     launchOptions: { args: ["--host-resolver-rules=MAP host.docker.internal 127.0.0.1"] },
     trace: "retain-on-failure",
   },
+  // An install has one owner: the first project makes it through /setup, as
+  // an operator and owner would, before the others, which share it, start.
+  projects: [
+    { name: "first-owner", testMatch: "first-owner.spec.ts" },
+    { name: "hosted", testIgnore: "first-owner.spec.ts", dependencies: ["first-owner"] },
+  ],
   webServer: {
     command: "pnpm e2e:serve:hosted",
     url: `http://127.0.0.1:${PORTS.next}/api/health`,

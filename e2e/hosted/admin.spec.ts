@@ -2,23 +2,26 @@ import { readFileSync } from "node:fs";
 
 import { expect, test, type Page, type Request } from "@playwright/test";
 
-import { APP_URL, AUTH_URL, DB, HOSTED_SECRET, LOG, PUBLISHABLE_KEY } from "../../scripts/e2e-hosted-config";
+import { APP_URL, AUTH_URL, DB, HOSTED_SECRET, LOG, OWNER_FILE, PUBLISHABLE_KEY } from "../../scripts/e2e-hosted-config";
 import { account, authorize, enroll, expectNoAccess, openInvite, person, signIn, usersAt, withSql, type Person } from "./people";
 
-// The install's owner, made by `pnpm accounts invite --owner` as on a real
-// install, and the People page (/settings/people) that lets them do the rest
-// in the browser. An install has one owner, so these run one after another,
-// as that one owner.
+// The install's owner, made through /setup by e2e/hosted/first-owner.spec.ts
+// as on a real install, and the People page (/settings/people) that lets them
+// do the rest in the browser. An install has one owner, so these run one after
+// another, as that one owner, signed in again here.
 
 test.describe.configure({ mode: "serial" });
 
 let owner: Page;
-const olu = person("olu");
+let olu: Person;
 
 test.beforeAll(async ({ browser }) => {
+  // Read once that spec has run, not when the tests are listed.
+  olu = JSON.parse(readFileSync(OWNER_FILE, "utf8")) as Person;
   const context = await browser.newContext({ permissions: ["clipboard-read", "clipboard-write"] });
   owner = await context.newPage();
-  await enroll(owner, olu, "owner");
+  await signIn(owner, olu);
+  await expect(owner.getByText(`Signed in as ${olu.email}`)).toBeVisible();
 });
 
 test.afterAll(async () => {
@@ -131,9 +134,10 @@ test("says what is wrong with an invite, and makes none", async () => {
   await owner.getByRole("button", { name: "Make invite link" }).click();
   await expect(owner.getByText(/already has that email address/)).toBeVisible();
   await expect(owner.locator("[data-invite-created]")).toHaveCount(0);
-  // Only the owner's own invite, accepted, from before.
-  await expect(inviteRow(olu.email)).toHaveCount(1);
-  await expect(inviteRow(olu.email)).toContainText("Accepted");
+  // Only the owner's own setup links from before (e2e/hosted/first-owner.spec.ts):
+  // the one accepted, and the ones it replaced.
+  await expect(inviteRow(olu.email).filter({ hasText: "Accepted" })).toHaveCount(1);
+  await expect(inviteRow(olu.email).filter({ hasText: "Open" })).toHaveCount(0);
 });
 
 test("revokes an open invite, whose link then enrolls no one", async ({ browser }) => {

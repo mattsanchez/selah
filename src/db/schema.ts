@@ -223,6 +223,11 @@ export const invite = pgTable(
     uniqueIndex("invite_open_idx")
       .on(table.issuer, table.provider, table.email)
       .where(sql`${table.acceptedAt} is null and ${table.revokedAt} is null`),
+    // One owner's setup link at a time, whoever it is for: a new one replaces
+    // the last (drizzle/0018_first_owner_link.sql).
+    uniqueIndex("invite_open_owner_idx")
+      .on(table.role)
+      .where(sql`${table.role} = 'owner' and ${table.acceptedAt} is null and ${table.revokedAt} is null`),
     check("invite_code_hash", sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`),
     check("invite_not_blank", sql`${table.issuer} <> '' and ${table.provider} <> '' and ${table.email} <> ''`),
     check("invite_email_lowercase", sql`${table.email} = lower(${table.email})`),

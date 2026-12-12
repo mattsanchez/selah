@@ -43,8 +43,9 @@ What reads as whom:
 - **`selah_app` itself** may enter any viewer or service: its password is as sensitive as the data. `selah_auth` reads the owner's password hash, `selah_config` the sealed AI keys.
 - **`selah.create_owner`** can be called by `selah_app` while there is no owner; the setup token is checked by the app. Afterwards it does nothing.
 - **`selah.accept_invite`** makes a user for whoever calls it with the code of an open invite and the identity and email address it is for, which the app must have verified. `selah.end_session` signs anyone out whose session id it is given.
+- **`selah.owner_link_state`** tells whoever gives it the SHA-256 of an owner's setup link's code whether that link is open, used, revoked or expired, and null for anything else. It reads nothing more, and no one but the migrating login can write an invite ([the site's owner](social-sign-in.md#the-sites-owner)).
 - **`selah.enter_viewer(user, null, item)`** opens one item to a user it is shared with, for the transaction. Like the rest of `enter_viewer`, only `selah_app` calls it, and the share row decides.
-- **Definer functions** (`grant_share`, `item_shares`, `revoke_share`, `is_active_user`, `resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`, `site_owner`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
+- **Definer functions** (`grant_share`, `item_shares`, `revoke_share`, `is_active_user`, `resolve_identity`, `resolve_session`, `end_session`, `accept_invite`, `owner_link_state`, `before_user_created`, `resolve_local_session`, `owner_exists`, `is_active_owner`, `create_owner`, `owns_tag`, `site_owner`) run as the migrating role. Each is one fixed query, or a few, with a pinned `search_path`.
 - **Ask's saved answers and the daily count** are the install's, not a user's, and only the owner reaches them.
 - **The check is made once** per process. A role widened later is noticed at the next start.
 
@@ -53,7 +54,7 @@ What reads as whom:
 | Role | Logs in | What it can do |
 | :--- | :-: | :--- |
 | The migrating role (`selah` on Compose, `postgres` on Supabase) | yes | Everything: migrations, imports, seeding, binding identities. The app refuses to run as it. |
-| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call twelve `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
+| `selah_app` | yes, with a password no migration sets | Nothing on any table. It may call thirteen `selah` functions and switch to the roles below. It is `NOINHERIT` and its grants are `WITH INHERIT FALSE`, so it holds none of their privileges itself. |
 | `selah_user` | no | A signed-in user: what the policies below allow, for the user in `selah.user_id`. |
 | `selah_anon` | no | Anyone else: public items, reference text, the site's title. |
 | `selah_auth` | no | Local sign-in: reads the owner's email, password hash and session version (not once disabled); keeps sign-in link tokens. |

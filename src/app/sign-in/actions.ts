@@ -73,18 +73,21 @@ export async function magicLinkAction(form: FormData): Promise<void> {
 
 // Leaves for the social provider a hosted install is set to, with an invite
 // code if the form has one. Whether the code is any good is not said until the
-// person has signed in.
+// person has signed in. From /setup, with the owner's link, the sign-in ends
+// at Settings, or back at /setup if it fails.
 export async function socialSignInAction(form: FormData): Promise<void> {
   const social = socialSignIn();
   if (!social) redirect("/sign-in");
-  const next = safeNextPath(text(form, "next"));
+  const setup = form.has("invite") && text(form, "from") === "setup";
+  const page = setup ? "/setup" : "/invite";
+  const next = setup ? "/settings" : safeNextPath(text(form, "next"));
   // One person at a time: signing in is not a way to become someone else.
-  if (await getOwner()) redirect(form.has("invite") ? "/invite" : next);
+  if (await getOwner()) redirect(form.has("invite") ? page : next);
   const invite = form.has("invite") ? text(form, "invite").trim() : undefined;
-  if (invite !== undefined && !isInviteCode(invite)) redirect("/invite?error=code");
+  if (invite !== undefined && !isInviteCode(invite)) redirect(`${page}?error=code`);
 
   const { url, verifier } = beginSignIn(social);
-  const { name, value, options } = flowCookie({ verifier, next, invite, startedAt: Date.now() });
+  const { name, value, options } = flowCookie({ verifier, next, invite, ...(setup ? { setup } : {}), startedAt: Date.now() });
   (await cookies()).set(name, value, options);
   redirect(url);
 }
