@@ -25,7 +25,7 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `SELAH_APP_DATABASE_URL`: `selah_app` | for `pnpm pilot check` | yes, Sensitive | the role's password |
 | `SELAH_SECRET` | | yes, Sensitive | |
 | `SELAH_DATABASE_CA`: the project's CA certificate, as PEM text. Public, not a secret | for `pnpm pilot check` | yes | where it is downloaded |
-| `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER`, `SELAH_URL` | for the owner's link and checks | yes | |
+| `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER`, `SELAH_URL` | for the owner's links and checks | yes | |
 | `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_HOSTED=1`, `AI_PROVIDER=none` | for checks and `pnpm accounts invite` | yes | |
 | The OAuth client's secret | | | provider settings only |
 | A secret or `service_role` API key | **not used** | **never** | |
@@ -45,6 +45,7 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold; then an `Owner:` line: the site has its owner, or has none and an owner's setup link is open until a time, or has none and no usable link | no |
 | `pnpm pilot storage [--limit-mb 500]` | migrator | The databases' and largest tables' sizes. Fails at the limit | no |
 | `pnpm pilot owner <email> [--handle <h>] [--days 2]` | migrator, over verified TLS, with `SELAH_URL`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER` | Prints the site owner's setup link (`/setup#…`) once: 48 hours, 7 days at most. Replaces any earlier one; refuses once there is an owner. [The site's owner](social-sign-in.md#the-sites-owner) | one invite |
+| `pnpm pilot recover-owner <owner's id> <email> [--disable] [--days 2]` | the same as `pilot owner` | Prints a recovery link (`/setup#…`) once, for the existing owner: accepting it binds the account the owner signs in with to the same user, in place of every identity they had. `--disable` turns the owner away until then. 48 hours, 7 days at most; replaces any earlier owner's link. [Recovering the owner](#recovering-the-owner) | one invite; with `--disable`, the owner's `disabled_at` |
 | `pnpm pilot env` | runtime | The environment is complete for hosted mode and sign-in, with no migrating login | no |
 | `pnpm pilot check --users <A>,<B>` | runtime | As `selah_app` over verified TLS: the login is safe, public reads work, B and visitors cannot reach A's private or unlisted posts or change anything, a share opens A's latest save to B on the reading page only, read only, until revoked, and the public listings hold the owner's posts only | in one transaction, always rolled back |
 | `pnpm pilot auth` | runtime | With the publishable key: asymmetric signing keys, only the one provider on, where the provider sends people back, no table from the Data API | no |
@@ -172,6 +173,50 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
     pnpm pilot check --users <A>,<B>
     ```
 
+## Recovering the owner
+
+For when the site's owner (A) can no longer sign in with their account, or someone else may be. The operator does it, with the migrating login; there is deliberately no way to do it on the site. It gives A's **same** account (id, handle, writing, shares, settings) a new sign-in account, and retires every one A had. It does not recover a member (the owner invites them again), make anyone else the owner, or transfer ownership. What the database guarantees is in [social sign-in](social-sign-in.md#recovering-the-owner).
+
+**Before anything:** confirm who is asking, outside Selah and by a channel the attacker cannot answer on (in person, a call to a known number). Agree with A on the address they will sign in with from now on: **a different account** from the lost or compromised one. While Google's consent screen is in testing, add it as a test user.
+
+In the migrator shell of step 9 (`DATABASE_URL` with `?sslmode=verify-full`, `NODE_EXTRA_CA_CERTS`, `SELAH_URL`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER`):
+
+```sh
+pnpm accounts users                                  # A's id: the one with role owner
+```
+
+**Lost** (account deleted, locked out; no sign that anyone else has it):
+
+```sh
+pnpm pilot recover-owner <A's id> <new address>      # 48 hours; --days 1 to 7
+```
+
+**Compromised** (someone else may be signing in as A), or unsure:
+
+1. Turn A away and issue the link in one step. From the next request on, no session of A's works, and the People page refuses whoever holds one:
+   ```sh
+   pnpm pilot recover-owner <A's id> <new address> --disable
+   ```
+2. Give A the link yourself, by the channel you confirmed them on. It prints once; Selah sends nothing. Do not paste it into a ticket, chat log or shell history you keep.
+3. A opens it **signed out** (a private window is simplest), continues with the provider as the new address, and lands on Settings. From that moment every account A had before reaches nothing here, and A is enabled again.
+4. Check: `pnpm accounts users` shows A with 1 identity and the new address, not disabled; `pnpm accounts invites` shows the link `accepted`.
+5. Clean up what may have been done meanwhile. Selah keeps no record of who did what, so look at all of it:
+   - `pnpm accounts invites`: revoke every open invite A did not make (`pnpm accounts revoke <id>`).
+   - `pnpm accounts users`: disable every member A does not know (`pnpm accounts disable <id>`). Nothing deletes an account; that is a later operation.
+   - In the browser, as A: Settings (title, handle, translation), People, published posts and shares.
+   - In Supabase's dashboard (Authentication, Users), delete the Auth user of the old account, which ends its refresh tokens there. It already reaches nothing in Selah.
+   - If anything was destroyed, restore from a backup (README, Backups).
+6. If the old account was a Google account, A secures it at Google too (password, sessions, recovery options).
+
+**If something goes wrong:**
+
+- A wrong address, a lost link, or one that expired: run the command again. The new link replaces the last at once.
+- To withdraw a link without replacing it: `pnpm accounts invites` (the `recovers` column has A's id), then `pnpm accounts revoke <invite id>`. A stays disabled if `--disable` was used; `pnpm accounts enable <A's id>` lets their old sessions work again.
+- `/setup` says "This recovery link has already been used" when A, or anyone, used it. If it was not A, the account is now someone else's: start again from the top with `--disable`.
+- A signed in with the wrong account, or one that already belongs to someone here (a member's, or A's old one): Selah refuses, sends A back to `/setup` with a notice, and the link stays open for the right account.
+- **The same account, regained:** recovery refuses it, because Selah cannot end that account's other sessions. Recover with a different account. Only if it is certain that no one else holds it (the provider shows no other sessions, the password was changed), `pnpm accounts enable <A's id>` instead; any of its sessions that were not signed out work again.
+- The command prints only the link and who the owner is. Errors name no code. If a link was ever written somewhere it should not be, issue a new one: that ends the old.
+
 ## The database's certificate authority
 
 Node's own list of authorities is not enough for the pooler. On 2026-12-03, an unauthenticated TLS handshake (`openssl s_client -starttls postgres`) with `aws-0-us-east-1`, `aws-1-us-east-1` and `aws-0-eu-central-1.pooler.supabase.com`, port 5432, found the same chain on each: `*.pooler.supabase.com`, issued by `Supabase Intermediate 2021 CA` under `Supabase Root 2021 CA`, which is self-signed. Verification failed with `self-signed certificate in certificate chain`. Look at your own project's host before relying on this:
@@ -264,6 +309,7 @@ The scripts sign no one in on a real service. With two real people on the deploy
 | Response headers of `/items`, `/api/account` and `/auth/callback` in the browser | `private` or `no-store`; no cache hit from Vercel | `pilot site` (two of them) |
 | Both write at once for a few minutes | No other person's text, no connection errors. **No script here loads a real pool** | `src/db/authorization.test.ts` (one local pool) |
 | `pnpm accounts disable <B>`, then B reloads; enable again | Signed out from the next request | `social.spec.ts` |
+| Only if it is needed: recover A ([above](#recovering-the-owner)), with a second test account | A lands on Settings with their posts; the old account's browser and a new sign-in with it reach nothing; the link, opened again, says it was used | `e2e/hosted/recover-owner.spec.ts` |
 | Vercel's and Supabase's logs afterwards | No token, password or invite code | `social.spec.ts` (app logs) |
 | Pause and resume the project | `pnpm pilot site` passes again with no redeploy | not covered |
 | A shares a draft with B by B's handle ("Share" in the editor), keeps writing, then stops sharing | Before: B finds no page at the link. After: B reads it at `/shared/<id>` with the note that later saves show, and A's next autosave on reload; nothing to change it by; someone else signed in and a signed-out browser find nothing. After stopping: gone on B's next request. On Vercel, `/shared/<id>` is `private, no-store` | `e2e/hosted/sharing.spec.ts`; `pilot check` (database only) |

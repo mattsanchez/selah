@@ -20,9 +20,12 @@ export default defineConfig({
   },
   // An install has one owner: the first project makes it through /setup, as
   // an operator and owner would, before the others, which share it, start.
+  // Recovering that owner changes which account signs in as them, so it runs
+  // last, after every spec that shares them.
   projects: [
     { name: "first-owner", testMatch: "first-owner.spec.ts" },
-    { name: "hosted", testIgnore: "first-owner.spec.ts", dependencies: ["first-owner"] },
+    { name: "hosted", testIgnore: ["first-owner.spec.ts", "recover-owner.spec.ts"], dependencies: ["first-owner"] },
+    { name: "recover-owner", testMatch: "recover-owner.spec.ts", dependencies: ["hosted"] },
   ],
   webServer: {
     command: "pnpm e2e:serve:hosted",

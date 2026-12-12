@@ -6,7 +6,7 @@ import { createDb } from "../src/db/client";
 import { databaseTls, requiresVerifiedTls } from "../src/lib/database-tls";
 import { publicUrl, signInProviderName, type SignInProvider } from "../src/lib/env";
 import { ownerLinkSettings, setupLink } from "../src/lib/identity/owner-link";
-import { createInvite } from "./invites";
+import { createInvite, createRecoveryLink } from "./invites";
 import {
   auditDatabase,
   checkAuth,
@@ -35,13 +35,17 @@ const USAGE = `Usage:
     pnpm pilot storage [--limit-mb 500]
   with the migrating login over verified TLS, SELAH_URL, SELAH_SUPABASE_URL and SELAH_SIGN_IN_PROVIDER:
     pnpm pilot owner <email> [--handle ana] [--days 2]  the site owner's setup link, once; 1 to 7 days
+    pnpm pilot recover-owner <owner's user id> <email> [--disable] [--days 2]
+                                                        a recovery link for the existing owner, once; 1 to 7 days.
+                                                        --disable: turn the owner away now, until it is used
   with the runtime's environment, and no DATABASE_URL:
     pnpm pilot env
     pnpm pilot check --users <id of A>,<id of B> [--plaintext]   --plaintext: a database on this machine only
     pnpm pilot auth
     pnpm pilot site                                     the site at SELAH_URL`;
 
-const COMMANDS = ["seed", "identities", "audit", "storage", "owner", "env", "check", "auth", "site"];
+const COMMANDS = ["seed", "identities", "audit", "storage", "owner", "recover-owner", "env", "check", "auth", "site"];
+const ARGUMENTS: Record<string, number> = { owner: 1, "recover-owner": 2 };
 
 const { positionals, values } = parseArgs({
   allowPositionals: true,
@@ -55,6 +59,8 @@ const { positionals, values } = parseArgs({
     plaintext: { type: "boolean", default: false },
     "limit-mb": { type: "string", default: "500" },
     days: { type: "string" },
+    // recover-owner: the owner's account may be in someone else's hands.
+    disable: { type: "boolean", default: false },
   },
 });
 const [command] = positionals;
@@ -116,10 +122,45 @@ async function issueOwnerLink(email: string): Promise<void> {
   }
 }
 
+// The owner's recovery link (docs/pilot.md, "Recovering the owner"): as the
+// setup link, from the migrating login over verified TLS only, for the owner
+// named by id. Their new sign-in replaces every identity they had; they stay
+// the same user, with everything they wrote.
+async function issueRecoveryLink(userId: string, email: string): Promise<void> {
+  const settings = ownerLinkSettings(process.env.DATABASE_URL, process.env, { days: values.days, provider: values.provider });
+  if (!settings.ok) throw new Error(`Not issued:\n  ${settings.problems.join("\n  ")}`);
+  if (values.handle !== undefined) throw new Error("Not issued: a recovery link keeps the owner's handle, so it takes no --handle.");
+  const { databaseUrl, origin, issuer, provider, days } = settings.value;
+  const { db, client } = createDb(databaseUrl, { max: 1, connect_timeout: 15, ...databaseTls(databaseUrl) });
+  try {
+    const [{ migrated }] = await db.execute<{ migrated: boolean }>(
+      sql`select to_regprocedure('selah.recovery_link_state(text)') is not null as migrated`,
+    );
+    if (!migrated) throw new Error("The database is not migrated for owner recovery: run `SELAH_HOSTED=1 pnpm db:migrate` first.");
+    const link = await createRecoveryLink(db, { issuer, provider }, { userId, email, days, disable: values.disable });
+    const { owner } = link;
+    console.log(`The owner is ${owner.handle} (${owner.email}), ${owner.disabled ? "disabled" : "NOT disabled"}, with ${owner.identities} sign-in identit${owner.identities === 1 ? "y" : "ies"}.`);
+    console.log(`Their recovery link, for ${link.email} with ${signInProviderName(provider)}, until ${link.expiresAt.toISOString()}:\n`);
+    console.log(`  ${setupLink(origin, link.code)}\n`);
+    if (link.replaced > 0) console.log("It replaces the earlier owner's link, which no longer works.");
+    console.log("It works once, for that address only, and is not shown again. Give it to the owner yourself: Selah sends no email.");
+    console.log("When it is used, the identities they had stop working here at once, and they are enabled again.");
+    if (!owner.disabled) {
+      console.log("If the owner's account may be in someone else's hands, run this again with --disable.");
+    }
+    if (provider === "google") {
+      console.log("While the Google consent screen is in testing, the address must be one of its test users.");
+    }
+  } finally {
+    await client.end({ timeout: 5 });
+  }
+}
+
 const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
 async function run(): Promise<void> {
-  if (positionals.length !== (command === "owner" ? 2 : 1) || !COMMANDS.includes(command)) throw new Error(USAGE);
+  if (!COMMANDS.includes(command) || positionals.length !== 1 + (ARGUMENTS[command] ?? 0)) throw new Error(USAGE);
+  if (values.disable && command !== "recover-owner") throw new Error("--disable is for recover-owner only.");
 
   if (command === "seed") {
     await asMigrator(async (db, url) => {
@@ -159,6 +200,8 @@ async function run(): Promise<void> {
     });
   } else if (command === "owner") {
     await issueOwnerLink(positionals[1]);
+  } else if (command === "recover-owner") {
+    await issueRecoveryLink(positionals[1], positionals[2]);
   } else if (command === "env") {
     report(checkEnvironment(process.env));
   } else if (command === "check") {

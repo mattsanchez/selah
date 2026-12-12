@@ -263,6 +263,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "people_revoke_invite", definer: true, callers: ["selah_user"] },
         { name: "people_set_disabled", definer: true, callers: ["selah_user"] },
         { name: "people_users", definer: true, callers: ["selah_user"] },
+        // What became of the owner's recovery link, by its code's hash.
+        { name: "recovery_link_state", definer: true, callers: ["selah_app"] },
         { name: "require_site_owner", definer: true, callers: [] },
         { name: "resolve_identity", definer: true, callers: ["selah_app"] },
         { name: "resolve_local_session", definer: true, callers: ["selah_app"] },

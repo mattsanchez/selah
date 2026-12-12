@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { hostedSetup, isCodeHash, ownerLinkSettings, setupLink } from "./owner-link";
+import { hostedSetup, isCodeHash, ownerLinkSettings, ownerRecovery, setupLink } from "./owner-link";
 
 const MIGRATOR = "postgres://postgres.ref:pw@pooler.example.com:5432/postgres?sslmode=verify-full";
 const ENV = {
@@ -119,5 +119,18 @@ describe("isCodeHash", () => {
     for (const value of ["A".repeat(64), "a".repeat(63), `${"a".repeat(64)}\n`, "' or true --", null, 1]) {
       expect(isCodeHash(value)).toBe(false);
     }
+  });
+});
+
+describe("ownerRecovery", () => {
+  it("offers an open recovery link, says what became of any other, and never guesses", () => {
+    expect(ownerRecovery("open")).toEqual({ state: "usable" });
+    for (const link of ["used", "revoked", "expired"] as const) {
+      expect(ownerRecovery(link)).toEqual({ state: "unusable", link });
+    }
+    // Not a recovery link (a spent setup link's code too): setup is done.
+    expect(ownerRecovery(null)).toEqual({ state: "complete" });
+    // A failure is not taken to mean anything.
+    expect(ownerRecovery(new Error("down"))).toEqual({ state: "unavailable", reason: "database" });
   });
 });

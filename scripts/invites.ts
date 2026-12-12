@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, ne, sql } from "drizzle-orm";
 
 import type { Db } from "../src/db/client";
 import { invite, user, userIdentity } from "../src/db/schema";
@@ -40,7 +40,11 @@ export async function createInvite(
     if (taken) throw new Error("A user has that email address. Invites only make new users.");
     if (input.role === "owner") {
       const [owner] = await tx.select({ id: user.id }).from(user).where(eq(user.role, "owner"));
-      if (owner) throw new Error("This install has its owner. No owner's link is made once it has one.");
+      if (owner) {
+        throw new Error(
+          "This install has its owner. No owner's link is made once it has one; to recover a lost or compromised owner, see `pnpm pilot recover-owner`.",
+        );
+      }
       const earlier = await tx
         .update(invite)
         .set({ revokedAt: new Date() })
@@ -69,6 +73,90 @@ export async function createInvite(
   return { code, email, expiresAt, replaced };
 }
 
+// The owner's recovery link (`pnpm pilot recover-owner`; docs/social-sign-in.md,
+// "Recovering the owner"): for the install's existing owner, named by id, and
+// the address they will sign in with, which the provider must verify.
+// Accepting it binds that sign-in to the same user, in place of every identity
+// they had. It takes the place of any open owner's link, as `createInvite`'s
+// owner's link does, under the same lock, and of any open invite to that
+// address. The code is returned here, once, and not kept.
+export async function createRecoveryLink(
+  db: Db,
+  { issuer, provider }: Project,
+  input: { userId: string; email: string; days: number; disable?: boolean },
+): Promise<{
+  code: string;
+  email: string;
+  expiresAt: Date;
+  replaced: number;
+  owner: { id: string; email: string; handle: string; disabled: boolean; identities: number };
+}> {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.userId)) {
+    throw new Error("Name the owner by their user id: see `pnpm accounts users`.");
+  }
+  const valid = validateInvite({ email: input.email, days: input.days });
+  if (!valid.ok) throw new Error(valid.errors.email ?? valid.errors.days);
+  if (input.days > MAX_OWNER_LINK_DAYS) throw new Error(`A recovery link is good for 1 to ${MAX_OWNER_LINK_DAYS} days.`);
+  const { email } = valid.value;
+  const code = newInviteCode();
+  const expiresAt = inviteExpiry(input.days);
+  return db.transaction(async (tx) => {
+    await tx.execute(OWNER_LINK_LOCK);
+    const [owner] = await tx
+      .select({ id: user.id, email: user.email, handle: user.handle, role: user.role, disabledAt: user.disabledAt })
+      .from(user)
+      .where(eq(user.id, input.userId.toLowerCase()));
+    if (!owner || owner.role !== "owner") {
+      throw new Error("That user is not this install's owner. Only the owner is recovered here; no one is made owner.");
+    }
+    const [taken] = await tx
+      .select({ id: user.id })
+      .from(user)
+      .where(and(eq(user.email, email), ne(user.id, owner.id)));
+    if (taken) throw new Error("Another user has that email address. A recovery link never takes over an account.");
+    // A compromised owner is turned away from their next request on, until
+    // the link is used.
+    if (input.disable && owner.disabledAt === null) {
+      [{ disabledAt: owner.disabledAt }] = await tx
+        .update(user)
+        .set({ disabledAt: new Date() })
+        .where(eq(user.id, owner.id))
+        .returning({ disabledAt: user.disabledAt });
+    }
+    const [{ identities }] = await tx
+      .select({ identities: sql<number>`count(*)::int` })
+      .from(userIdentity)
+      .where(eq(userIdentity.userId, owner.id));
+    const earlier = await tx
+      .update(invite)
+      .set({ revokedAt: new Date() })
+      .where(and(eq(invite.role, "owner"), isNull(invite.acceptedAt), isNull(invite.revokedAt)))
+      .returning({ id: invite.id });
+    await tx
+      .update(invite)
+      .set({ revokedAt: new Date() })
+      .where(
+        and(
+          eq(invite.issuer, issuer),
+          eq(invite.provider, provider),
+          eq(invite.email, email),
+          isNull(invite.acceptedAt),
+          isNull(invite.revokedAt),
+        ),
+      );
+    await tx
+      .insert(invite)
+      .values({ codeHash: inviteCodeHash(code), issuer, provider, email, role: "owner", rebindUser: owner.id, expiresAt });
+    return {
+      code,
+      email,
+      expiresAt,
+      replaced: earlier.length,
+      owner: { id: owner.id, email: owner.email, handle: owner.handle, disabled: owner.disabledAt !== null, identities },
+    };
+  });
+}
+
 export async function revokeInvite(db: Db, id: string): Promise<boolean> {
   const rows = await db
     .update(invite)
@@ -88,6 +176,8 @@ export async function listInvites(db: Db) {
       expiresAt: invite.expiresAt,
       revokedAt: invite.revokedAt,
       acceptedAt: invite.acceptedAt,
+      // The owner a recovery link is for.
+      recovers: invite.rebindUser,
     })
     .from(invite)
     .orderBy(desc(invite.createdAt));
