@@ -24,6 +24,8 @@ export const DB = {
   admin: db("admin"),
   // As on Supabase: what migrates is not a superuser.
   migrator: db("postgres"),
+  // The same, as an operator's command that must verify the certificate takes it.
+  migratorVerified: `${db("postgres")}?sslmode=verify-full`,
   app: `${db("selah_app")}?sslmode=verify-full`,
   auth: `${db("supabase_auth_admin", "db:5432")}?search_path=auth&sslmode=disable`,
 };
@@ -34,3 +36,5 @@ export const TOKEN_SECONDS = 70;
 
 export const DIRECTORY = path.resolve(".data/e2e-hosted");
 export const LOG = path.join(DIRECTORY, "app.log");
+// Who e2e/hosted/first-owner.spec.ts made the site's owner, for the specs after it.
+export const OWNER_FILE = path.join(DIRECTORY, "owner.json");

@@ -127,6 +127,13 @@
       "when": 1796914447115,
       "tag": "0017_people_admin",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1797036711857,
+      "tag": "0018_first_owner_link",
+      "breakpoints": true
     }
   ]
 }

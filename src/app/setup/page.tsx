@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 
 import { FirstBootSteps, STALLED_MESSAGE } from "@/components/first-boot-status";
 import { FormMessage } from "@/components/ui/field";
@@ -12,9 +12,11 @@ import { getFirstBootStatus } from "@/lib/first-boot/store";
 import { ownerExists } from "@/lib/owner";
 import { announceSetupToken } from "@/lib/setup-token-notice";
 
+import { HostedSetup } from "./hosted-setup";
 import { SetupForm } from "./setup-form";
 
-export const metadata: Metadata = { title: "Set up", robots: { index: false } };
+// No referrer: the address may hold a setup token, and the hosted page a link's code.
+export const metadata: Metadata = { title: "Set up", robots: { index: false }, referrer: "no-referrer" };
 export const dynamic = "force-dynamic";
 
 const first = (value: string | string[] | undefined) =>
@@ -34,9 +36,10 @@ async function load() {
 
 // The first screen of a new install. While first boot is still loading it
 // shows progress; then it asks for the owner account and the site settings.
-// Once an owner exists it is closed for good.
+// Once an owner exists it is closed for good. Hosted, it is where the owner's
+// setup link leads instead (./hosted-setup.tsx).
 export default async function SetupPage({ searchParams }: PageProps<"/setup">) {
-  if (hosted()) notFound();
+  if (hosted()) return <HostedSetup error={first((await searchParams).error)} />;
   const state = await load();
   if (state?.hasOwner) redirect("/sign-in");
 

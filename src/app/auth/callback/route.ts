@@ -22,7 +22,7 @@ type Outcome = { path: string; cookies?: CookieToSet[] };
 // The empty fragment takes the place of the callback's: Supabase writes its
 // errors there and, for a sign-in someone else's link began without PKCE,
 // tokens, which would otherwise stay in the browser's address.
-const failed = (error: string): Outcome => ({ path: `/sign-in?error=${error}#` });
+const failed = (error: string, from = "/sign-in"): Outcome => ({ path: `${from}?error=${error}#` });
 
 async function enrolled(
   social: SocialSignIn,
@@ -44,10 +44,10 @@ async function signIn(request: NextRequest, social: SocialSignIn): Promise<Outco
   const flow = readFlow(request.cookies);
   const code = request.nextUrl.searchParams.get("code");
   // What Supabase says went wrong is not repeated: anyone can write it in a link.
-  if (!flow || !code) return failed("SignIn");
+  if (!flow || !code) return failed("SignIn", flow?.setup ? "/setup" : undefined);
 
   const exchanged = await exchangeCode(social, code, flow.verifier);
-  if (!exchanged.ok) return failed("SignIn");
+  if (!exchanged.ok) return failed("SignIn", flow.setup ? "/setup" : undefined);
   const { access, refresh } = exchanged.tokens;
 
   // Someone completed a sign-in here. Whoever was signed in no longer is,
@@ -57,7 +57,7 @@ async function signIn(request: NextRequest, social: SocialSignIn): Promise<Outco
   const verified = await verifySocialToken(social, access);
   if (!verified.ok || !(await enrolled(social, verified.identity, access, flow))) {
     await signOutOfSupabase(social, access);
-    return { ...failed(flow.invite ? "Invite" : "AccessDenied"), cookies: left };
+    return { ...failed(flow.invite ? "Invite" : "AccessDenied", flow.setup ? "/setup" : undefined), cookies: left };
   }
   return {
     path: safeNextPath(flow.next),

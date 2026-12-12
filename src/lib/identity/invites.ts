@@ -6,6 +6,10 @@ import { emailError, handleError, normalizeEmail, normalizeHandle } from "@/lib/
 
 export const MAX_INVITE_DAYS = 30;
 export const DEFAULT_INVITE_DAYS = 7;
+// An owner's setup link (`pnpm pilot owner`) is shorter-lived: it makes the
+// site's root account.
+export const MAX_OWNER_LINK_DAYS = 7;
+export const DEFAULT_OWNER_LINK_DAYS = 2;
 // What the People page offers.
 export const INVITE_DAY_CHOICES = [1, 3, 7, 14, 30] as const;
 

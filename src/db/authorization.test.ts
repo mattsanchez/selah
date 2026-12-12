@@ -254,6 +254,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "item_shares", definer: true, callers: ["selah_user"] },
         { name: "link_key", definer: false, callers: ["selah_anon", "selah_user"] },
         { name: "owner_exists", definer: true, callers: ["selah_app"] },
+        // What became of an owner's setup link, by its code's hash.
+        { name: "owner_link_state", definer: true, callers: ["selah_app"] },
         { name: "owns_tag", definer: true, callers: ["selah_user"] },
         // The owner's People page: each checks for the install's owner itself.
         { name: "people_invite", definer: true, callers: ["selah_user"] },

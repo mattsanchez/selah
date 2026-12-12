@@ -3,6 +3,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { Db } from "@/db/client";
 import { user } from "@/db/schema";
 import type { LocalUser } from "@/db/viewer";
+import type { OwnerLinkState } from "@/lib/identity/owner-link";
 
 import { hashPassword } from "./auth/password";
 import type { SiteSettings } from "./site-settings";
@@ -82,6 +83,13 @@ export async function findOwnerByEmail(db: Db, email: string): Promise<OwnerReco
 export async function ownerExists(db: Db): Promise<boolean> {
   const rows = await db.execute<{ exists: boolean }>(sql`select selah.owner_exists() as exists`);
   return rows[0].exists;
+}
+
+// What became of the owner's setup link with this code hash (never the code):
+// null when it is no owner's link. See drizzle/0018_first_owner_link.sql.
+export async function ownerLinkState(db: Db, codeHash: string): Promise<OwnerLinkState> {
+  const rows = await db.execute<{ state: OwnerLinkState }>(sql`select selah.owner_link_state(${codeHash}) as state`);
+  return rows[0]?.state ?? null;
 }
 
 // Whether this user is the install's owner (and not disabled).
