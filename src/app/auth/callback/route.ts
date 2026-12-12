@@ -40,6 +40,17 @@ async function enrolled(
   return (await resolveSession(db, identity)) !== undefined;
 }
 
+// Where a failed sign-in goes back to: /setup for one the owner's setup link
+// began, which only the sealed flow cookie can say, else the sign-in page.
+// Never read from the request's address or what Supabase sent.
+function returnPath(request: NextRequest): string | undefined {
+  try {
+    return readFlow(request.cookies)?.setup ? "/setup" : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 async function signIn(request: NextRequest, social: SocialSignIn): Promise<Outcome> {
   const flow = readFlow(request.cookies);
   const code = request.nextUrl.searchParams.get("code");
@@ -75,7 +86,8 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     // The kind of error only: its details may quote a token or a code.
     console.error(`auth: sign-in could not be completed (${error instanceof Error ? error.name : "unknown"})`);
-    outcome = failed("SignIn");
+    // A sign-in begun from the setup link returns there, and may be tried again.
+    outcome = failed("SignIn", returnPath(request));
   }
   // To this site's own address, whatever host the request named. A new
   // document, so what the browser held for anyone else goes

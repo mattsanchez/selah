@@ -122,6 +122,84 @@ test("refuses the wrong account, and the link stays the right person's", async (
   await again.context().close();
 });
 
+// The harness's own disposable database, as one it can make unreachable for the
+// app alone: the served app's login is switched off and its connections ended
+// (Supabase Auth, the operator and the tests use other logins). Always put back.
+async function appDatabase<T>(available: boolean, then: () => Promise<T>): Promise<T> {
+  const set = (on: boolean) =>
+    withSql(async (sql) => {
+      await sql.unsafe(`alter role selah_app ${on ? "login" : "nologin"}`);
+      if (!on) await sql`select pg_terminate_backend(pid) from pg_stat_activity where usename = 'selah_app'`;
+    });
+  await set(available);
+  try {
+    return await then();
+  } finally {
+    await set(true);
+  }
+}
+
+test("a sign-in that fails inside the callback returns to /setup, to be tried again", async ({ browser }) => {
+  const link = await issue(olu.email);
+  const page = await open(browser, link);
+  await expect(setup(page)).toHaveAttribute("data-setup", "usable");
+  await page.getByRole("button", { name: "Continue with GitHub" }).click();
+  await expect(page).toHaveTitle("Synthetic GitHub");
+
+  // The database goes while the person is at the provider: the callback throws.
+  const arrived = page.waitForResponse((response) => response.url().startsWith(`${APP_URL}/auth/callback`));
+  await appDatabase(false, async () => {
+    await authorize(page, olu);
+    const callback = await arrived;
+    expect(callback.status()).toBe(303);
+    expect(callback.headers()["cache-control"]).toBe("private, no-store");
+    expect(callback.headers().location).toBe(`${APP_URL}/setup?error=SignIn#`);
+    await expect(page).toHaveURL(`${APP_URL}/setup?error=SignIn`);
+  });
+  expect(await usersAt(olu.email)).toEqual([]);
+  // Only the kind of error is logged.
+  expect(readFileSync(LOG, "utf8")).toMatch(/auth: sign-in could not be completed \(\w+\)/);
+
+  // With the database back, the page says what to do, and the link, not spent, works again.
+  await page.reload();
+  await expect(page.getByText("You were not signed in")).toBeVisible();
+  await expect(page.getByText("issue a new setup link")).toBeVisible();
+  await page.context().close();
+  const retry = await open(browser, link);
+  await expect(setup(retry)).toHaveAttribute("data-setup", "usable");
+  await retry.context().close();
+});
+
+test("a callback that throws without a setup flow still ends at sign-in", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByRole("button", { name: "Continue with GitHub" }).click();
+  await expect(page).toHaveTitle("Synthetic GitHub");
+  await appDatabase(false, async () => {
+    await authorize(page, person("nobody"));
+    await expect(page).toHaveURL(`${APP_URL}/sign-in?error=SignIn`);
+  });
+});
+
+test("setup says when the database is unavailable, privately, and recovers", async ({ browser, page }) => {
+  const link = await issue(olu.email);
+  await appDatabase(false, async () => {
+    const response = await page.goto("/setup");
+    // Next.js sends a page's status before its body, and nothing in the
+    // routing here knows the database is down without asking it twice, so this
+    // stays 200; what it must be is private.
+    expect(response!.status()).toBe(200);
+    expect(response!.headers()["cache-control"]).toMatch(/no-store/);
+    await expect(setup(page)).toHaveAttribute("data-setup", "unavailable");
+    await expect(page.locator("[data-reason]")).toHaveAttribute("data-reason", "database");
+    await expect(page.getByText("Try again in a few minutes")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Continue/ })).toHaveCount(0);
+  });
+  // A new document (a link to the same address would only change its fragment).
+  const again = await open(browser, link);
+  await expect(setup(again)).toHaveAttribute("data-setup", "usable");
+  await again.context().close();
+});
+
 test("says when a link was replaced, has expired or is none", async ({ browser }) => {
   const replaced = codes.at(-1)!;
   const link = await issue(olu.email, "--days", "1");

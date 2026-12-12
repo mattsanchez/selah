@@ -15,7 +15,8 @@ import { UnavailableSetup } from "./unavailable-setup";
 const NOTICES: Record<string, string> = {
   Invite:
     "Signing in did not make you this site's owner. The link may have expired or been used, or be for another account than the one you signed in with. Open the link again to see which.",
-  SignIn: "You were not signed in. Open the setup link again and try once more.",
+  SignIn:
+    "You were not signed in. Open the setup link again and try once more. If it keeps failing, ask the person who runs this site to issue a new setup link.",
   code: "That is not a setup link. Open the link you were given again.",
 };
 
