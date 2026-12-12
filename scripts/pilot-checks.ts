@@ -129,6 +129,7 @@ const HIDDEN_FROM_VISITORS = [
   "select subject from public.user_identity",
   "select id from public.invite",
   "select session_id from public.ended_session",
+  "select id from public.admin_event",
   "select item_id from public.item_share",
   "select item_id from public.item_embedding",
 ];

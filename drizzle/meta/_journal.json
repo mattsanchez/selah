@@ -141,6 +141,13 @@
       "when": 1797038732750,
       "tag": "0019_owner_recovery",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797040162648,
+      "tag": "0020_admin_events",
+      "breakpoints": true
     }
   ]
 }

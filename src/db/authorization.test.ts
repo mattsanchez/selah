@@ -241,6 +241,9 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         where n.nspname = 'selah' order by 1`;
       expect(functions.map(({ name, definer, callers }) => ({ name, definer, callers }))).toEqual([
         { name: "accept_invite", definer: true, callers: ["selah_app"] },
+        // The administration trail's triggers (0020): no one calls them.
+        { name: "audit_invite", definer: true, callers: [] },
+        { name: "audit_user", definer: true, callers: [] },
         // Supabase's Auth server's, where there is one.
         { name: "before_user_created", definer: true, callers: [] },
         { name: "create_owner", definer: true, callers: ["selah_app"] },
@@ -263,6 +266,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         { name: "people_revoke_invite", definer: true, callers: ["selah_user"] },
         { name: "people_set_disabled", definer: true, callers: ["selah_user"] },
         { name: "people_users", definer: true, callers: ["selah_user"] },
+        // Writes the administration trail (0020), for its triggers and selah.accept_invite.
+        { name: "record_admin_event", definer: true, callers: [] },
         // What became of the owner's recovery link, by its code's hash.
         { name: "recovery_link_state", definer: true, callers: ["selah_app"] },
         { name: "require_site_owner", definer: true, callers: [] },

@@ -64,6 +64,7 @@ const SERVER_ONLY = [
   "user_identity",
   "invite",
   "ended_session",
+  "admin_event",
   "verification_token",
   "ask_answer",
   "ask_usage",

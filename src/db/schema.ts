@@ -255,6 +255,50 @@ export const endedSession = pgTable(
   (table) => [primaryKey({ columns: [table.issuer, table.sessionId] })],
 );
 
+// What was done to who may have an account, and by whom: one row for each
+// invite made or revoked, account disabled or enabled, and owner recovered,
+// written in the same transaction as the change itself by triggers on
+// `invite` and `user` and by selah.accept_invite()
+// (drizzle/0020_admin_events.sql). It names accounts and invites by id only:
+// never an email, a code or its hash, an identity's subject or a request.
+// No app role may read or write it; an operator reviews it with the migrating
+// login (docs/social-sign-in.md, "Administration events"). Its ids are not
+// foreign keys, so an event outlives what it names.
+export const adminEvent = pgTable(
+  "admin_event",
+  {
+    id: integer().primaryKey().generatedAlwaysAsIdentity(),
+    occurredAt: timestamp("occurred_at", { withTimezone: true })
+      .notNull()
+      .default(sql`clock_timestamp()`),
+    event: text().notNull(),
+    // "site_owner" or "member": the signed-in viewer (actor_user), in the
+    // browser. "link_holder": who signed in with an owner's recovery link,
+    // being that owner (actor_user). "operator": the migrating login, with
+    // no Selah account.
+    actorKind: text("actor_kind").notNull(),
+    actorUser: uuid("actor_user"),
+    // The database login the change was made through (its session_user).
+    dbLogin: text("db_login")
+      .notNull()
+      .default(sql`session_user`),
+    targetUser: uuid("target_user"),
+    targetInvite: uuid("target_invite"),
+  },
+  (table) => [
+    index("admin_event_occurred_idx").on(table.occurredAt),
+    check(
+      "admin_event_event",
+      sql`${table.event} in ('invite_created', 'owner_link_created', 'recovery_link_created', 'invite_revoked', 'account_disabled', 'account_enabled', 'owner_recovered')`,
+    ),
+    check(
+      "admin_event_actor",
+      sql`(${table.actorKind} = 'operator' and ${table.actorUser} is null) or (${table.actorKind} in ('site_owner', 'member', 'link_holder') and ${table.actorUser} is not null)`,
+    ),
+    check("admin_event_target", sql`${table.targetUser} is not null or ${table.targetInvite} is not null`),
+  ],
+);
+
 // One row, id 1: the install's settings.
 export const site = pgTable(
   "site",
