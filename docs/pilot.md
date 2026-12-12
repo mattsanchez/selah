@@ -42,7 +42,7 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `SELAH_HOSTED=1 pnpm db:migrate` | migrator | Migrates; leaves `selah_app`'s password to you | schema, roles |
 | `pnpm pilot seed` | migrator | The committed Bible fixture (John, Psalms and Romans in BSB, WEB, KJV) and the site row. No study texts, vectors or people. Safe to re-run. A database elsewhere must be named again with `--target <host>` | yes |
 | `pnpm pilot identities --provider <p>` | migrator | Two made-up users, each by an invite accepted for an identity. Only on this machine, with no other users | scratch only |
-| `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold | no |
+| `pnpm pilot audit` | migrator | Migrations, forced RLS, `selah_app`'s login, the site row, what Supabase's roles hold; then an `Owner:` line: the site has its owner, or has none and an owner's setup link is open until a time, or has none and no usable link | no |
 | `pnpm pilot storage [--limit-mb 500]` | migrator | The databases' and largest tables' sizes. Fails at the limit | no |
 | `pnpm pilot owner <email> [--handle <h>] [--days 2]` | migrator, over verified TLS, with `SELAH_URL`, `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER` | Prints the site owner's setup link (`/setup#…`) once: 48 hours, 7 days at most. Replaces any earlier one; refuses once there is an owner. [The site's owner](social-sign-in.md#the-sites-owner) | one invite |
 | `pnpm pilot env` | runtime | The environment is complete for hosted mode and sign-in, with no migrating login | no |
@@ -163,6 +163,7 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
    ```
    It prints `https://<the site>/setup#<code>` once and sends nothing: give it to A only, yourself. A opens it, continues with Google as that address, and lands on Settings as the site's owner. From then on A needs no shell: **A invites B on the People page** (Settings, Manage people), with B's handle, and gives B that link. After both have accepted, People (or `pnpm accounts users`) has their ids.
    - The owner is the one whose public posts [the site lists](authorization.md#what-the-public-site-lists): until A has accepted, the front page and feeds are empty, and `/setup` says the site is waiting for its owner.
+   - To see where it stands without issuing anything, run `pnpm pilot audit`: its last line, `Owner:`, says that the site has its owner, that an owner's link is open until a time, or that there is no owner and no usable link (used, replaced, revoked and expired links are not usable). It is information, not a check: it never changes the exit status, and prints no address, code or hash.
    - A wrong address or `SELAH_URL`, or a lost link: run the command again. The new link replaces the old one at once. Once A is the owner it refuses.
    - Without a verified connection or one of the three settings it refuses and writes nothing. It does not need the publishable key or `SELAH_HOSTED`, and reads no `.env` file.
    - `/setup#<code>` shows, before anyone signs in, whether the link is usable, used, replaced or expired. It shows "unavailable" when it cannot ask the database, and never takes that for "set up".
