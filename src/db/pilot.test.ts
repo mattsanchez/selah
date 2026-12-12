@@ -1,12 +1,17 @@
+import { spawnSync } from "node:child_process";
+
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { appUrl, ensureAppLogin } from "../../scripts/app-login";
+import { createInvite } from "../../scripts/invites";
 import {
   auditDatabase,
   checkDatabase,
   checkEnvironment,
+  describeOwnerSetup,
   measureStorage,
+  ownerSetupState,
   scratchIdentities,
   seedPilot,
   type Result,
@@ -108,6 +113,75 @@ describe.skipIf(!ADMIN_URL)("the pilot's database checks", { timeout: SLOW }, ()
     } finally {
       await admin.sql`update "user" set role = 'owner' where id = ${users[0]}`;
     }
+  });
+
+  describe("the owner's setup, as `pilot audit` tells it", () => {
+    const project = { issuer: "https://ref.supabase.co/auth/v1", provider: "google" as const };
+    const email = "first.owner@example.test";
+    const audit = () => {
+      const run = spawnSync("node", ["node_modules/tsx/dist/cli.mjs", "scripts/pilot.ts", "audit"], {
+        env: { PATH: process.env.PATH ?? "", DATABASE_URL: urlFor(name) } as unknown as NodeJS.ProcessEnv,
+        encoding: "utf8",
+      });
+      return { code: run.status, output: run.stdout + run.stderr };
+    };
+    const owned = async (work: () => Promise<void>) => {
+      await admin.sql`update "user" set role = 'member' where id = ${users[0]}`;
+      try {
+        await work();
+      } finally {
+        await admin.sql`update invite set revoked_at = now() where accepted_at is null and revoked_at is null`;
+        await admin.sql`update "user" set role = 'owner' where id = ${users[0]}`;
+      }
+    };
+
+    it("says the site has its owner", async () => {
+      expect(await ownerSetupState(admin.db)).toEqual({ state: "owner" });
+      const { code, output } = audit();
+      expect(code).toBe(0);
+      expect(output).toContain("Owner: the site has its owner.");
+    });
+
+    it("says there is no owner and no usable link, and still passes", () =>
+      owned(async () => {
+        expect(await ownerSetupState(admin.db)).toEqual({ state: "none" });
+        const { code, output } = audit();
+        expect(code).toBe(0);
+        expect(output).toContain("no usable owner's setup link");
+        expect(output).toContain("0 failed");
+      }));
+
+    it("gives an open link's expiry, and nothing that would open it", () =>
+      owned(async () => {
+        const link = await createInvite(admin.db, project, { email, role: "owner", days: 2 });
+        const [stored] = await admin.sql`select code_hash from invite where role = 'owner' and revoked_at is null`;
+        const setup = await ownerSetupState(admin.db);
+        expect(setup.state).toBe("open");
+        const { code, output } = audit();
+        expect(code).toBe(0);
+        expect(output).toContain(`open until ${link.expiresAt.toISOString().slice(0, 16)}`);
+        for (const secret of [link.code, stored.code_hash, email, "example.test"]) expect(output).not.toContain(secret);
+        expect(describeOwnerSetup(setup)).toContain("open until");
+      }));
+
+    it("counts a link that was replaced, used or has expired as unusable", () =>
+      owned(async () => {
+        await createInvite(admin.db, project, { email, role: "owner", days: 1 });
+        await admin.sql`update invite set expires_at = now() - interval '1 minute' where role = 'owner' and revoked_at is null`;
+        expect(await ownerSetupState(admin.db)).toEqual({ state: "none" });
+        await createInvite(admin.db, project, { email, role: "owner", days: 1 });
+        await admin.sql`update invite set accepted_at = now() where role = 'owner' and revoked_at is null`;
+        expect(await ownerSetupState(admin.db)).toEqual({ state: "none" });
+        await createInvite(admin.db, project, { email, role: "owner", days: 1 });
+        await admin.sql`update invite set revoked_at = now() where role = 'owner' and accepted_at is null`;
+        expect(await ownerSetupState(admin.db)).toEqual({ state: "none" });
+      }));
+
+    it("leaves a member's open invite out of it", () =>
+      owned(async () => {
+        await createInvite(admin.db, project, { email, role: "member", days: 2 });
+        expect(await ownerSetupState(admin.db)).toEqual({ state: "none" });
+      }));
   });
 
   it("fail when the listings would hold another writer's posts", async () => {

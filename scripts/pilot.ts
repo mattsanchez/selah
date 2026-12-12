@@ -13,9 +13,11 @@ import {
   checkDatabase,
   checkEnvironment,
   checkSite,
+  describeOwnerSetup,
   failed,
   isLoopback,
   measureStorage,
+  ownerSetupState,
   reason,
   scratchIdentities,
   seedPilot,
@@ -136,7 +138,12 @@ async function run(): Promise<void> {
       console.log(`--users ${ids.join(",")}`);
     });
   } else if (command === "audit") {
-    await asMigrator(async (db) => report(await auditDatabase(db)));
+    await asMigrator(async (db) => {
+      report(await auditDatabase(db));
+      // Information, not a check: an install waiting for its owner is not failing.
+      const setup = await ownerSetupState(db).then(describeOwnerSetup, (error: unknown) => `not known (${reason(error)}).`);
+      console.log(`Owner: ${setup}`);
+    });
   } else if (command === "storage") {
     const limit = Number(values["limit-mb"]);
     if (!(limit > 0)) throw new Error("--limit-mb is a number of megabytes.");

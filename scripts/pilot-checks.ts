@@ -513,6 +513,32 @@ export async function auditDatabase(db: Db): Promise<Result[]> {
   return results;
 }
 
+// What the install's first owner has to do next, for `pilot audit`. Read-only,
+// and it names no one: not the email, the code or its hash, only whether the
+// owner exists and when an open link ends. Owner: selah.owner_exists(), as the
+// app asks it. A link is open by the rule of selah.owner_link_state
+// (drizzle/0018_first_owner_link.sql): not used, not revoked, not yet expired.
+export type OwnerSetup =
+  | { state: "owner" }
+  | { state: "open"; expiresAt: Date }
+  | { state: "none" };
+
+export async function ownerSetupState(db: Db): Promise<OwnerSetup> {
+  const [{ owner }] = await db.execute<{ owner: boolean }>(sql`select selah.owner_exists() as owner`);
+  if (owner) return { state: "owner" };
+  const [open] = await db.execute<{ expires_at: Date }>(sql`
+    select expires_at from public.invite
+      where role = 'owner' and accepted_at is null and revoked_at is null and expires_at > clock_timestamp()
+      order by expires_at desc limit 1`);
+  return open ? { state: "open", expiresAt: new Date(open.expires_at) } : { state: "none" };
+}
+
+export function describeOwnerSetup(setup: OwnerSetup): string {
+  if (setup.state === "owner") return "the site has its owner.";
+  if (setup.state === "open") return `no owner yet; an owner's setup link is open until ${setup.expiresAt.toISOString()}.`;
+  return "no owner yet, and no usable owner's setup link: `pnpm pilot owner <email>` issues one.";
+}
+
 // --- Seeding ---
 
 // The committed Bible fixture and the site's row, which a hosted install has
