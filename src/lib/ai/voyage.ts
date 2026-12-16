@@ -31,6 +31,9 @@ const DOCUMENT = { attempts: 7, timeoutMs: 60_000 };
 const BACKOFF_MS = 2_000;
 // The least time worth giving a request when the caller has a deadline.
 const MIN_ATTEMPT_MS = 1_000;
+// The longest wait inside one call, whether a backoff or a Retry-After. A
+// Retry-After longer than this is never cut short: the call gives up with
+// it, for the caller to wait out (see runEmbeddingBatch()).
 const MAX_BACKOFF_MS = 60_000;
 
 // The gap between requests. It widens on every 429 and narrows again as
@@ -38,16 +41,30 @@ const MAX_BACKOFF_MS = 60_000;
 const MIN_GAP_MS = 200;
 const MAX_GAP_MS = 60_000;
 
-export type EmbeddingFailure = "key" | "request" | "rate-limit" | "unavailable";
+// "key": the key was refused (401). "forbidden": Voyage refused this server
+// (403, which its docs give for a blocked address). "request": the request
+// itself was refused, and repeating it would be too. "quota": the account
+// cannot be served until its owner does something (402, or a 429 that says
+// so). "rate-limit": too many requests or tokens for now; try later.
+// "unavailable": Voyage could not be reached or failed.
+export type EmbeddingFailure = "key" | "forbidden" | "request" | "quota" | "rate-limit" | "unavailable";
 
 export class EmbeddingError extends Error {
+  // A rate limit's own word on when to try again (Retry-After), when it gave one.
+  readonly retryAfterMs?: number;
+  // The account has no payment method, so its limits are Voyage's reduced
+  // ones (a few requests and some thousands of tokens a minute).
+  readonly reducedLimits?: boolean;
+
   constructor(
     readonly failure: EmbeddingFailure,
     message: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { retryAfterMs?: number; reducedLimits?: boolean },
   ) {
     super(message, options);
     this.name = "EmbeddingError";
+    this.retryAfterMs = options?.retryAfterMs;
+    this.reducedLimits = options?.reducedLimits;
   }
 }
 
@@ -69,9 +86,31 @@ export function batchTexts(texts: readonly string[]): string[][] {
   return batches;
 }
 
-function retryAfterMs(response: Response): number | undefined {
-  const seconds = Number(response.headers.get("retry-after"));
-  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined;
+// How long Retry-After asks to wait: whole seconds or an HTTP date (RFC 9110).
+// Undefined when there is none, or it cannot be read: the caller backs off.
+export function parseRetryAfter(value: string | null, now = Date.now()): number | undefined {
+  const text = value?.trim();
+  if (!text) return undefined;
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  if (!/[a-z]/i.test(text)) return undefined;
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? Math.max(0, at - now) : undefined;
+}
+
+// Voyage documents neither its 429 body nor a separate answer for an
+// account whose allowance is spent, so this reads only what is plain: a
+// mention of a payment method (the reduced limits of an account without
+// one, which still pass in time) or of a spent quota, balance or credit.
+async function rateLimitError(response: Response): Promise<EmbeddingError> {
+  const retryAfterMs = parseRetryAfter(response.headers.get("retry-after"));
+  const body = (await response.text().catch(() => "")).slice(0, 2_000);
+  if (/quota|insufficient|credit|balance|exhausted/i.test(body) && !/rate limit/i.test(body)) {
+    return new EmbeddingError("quota", "Voyage AI says the account's allowance is used up.", { retryAfterMs });
+  }
+  return new EmbeddingError("rate-limit", "Voyage AI's rate limit was reached.", {
+    retryAfterMs,
+    reducedLimits: /payment method/i.test(body),
+  });
 }
 
 // The vectors of a response body, in the order of the input.
@@ -114,7 +153,7 @@ export function createVoyageProvider({
     lastRequest = Date.now();
   }
 
-  async function request(input: string[], { inputType, deadline }: EmbedOptions): Promise<number[][]> {
+  async function request(input: string[], { inputType, deadline, rateLimit = "wait" }: EmbedOptions): Promise<number[][]> {
     const { attempts, timeoutMs } = inputType === "query" ? QUERY : DOCUMENT;
     // How long is left before the caller's deadline, if it has one.
     const left = () => (deadline === undefined ? Infinity : deadline - Date.now());
@@ -149,17 +188,21 @@ export function createVoyageProvider({
         gap = Math.max(MIN_GAP_MS, gap * 0.9);
         return parseEmbeddings(await response.json().catch(() => null), input.length);
       }
-      if (response.status === 401 || response.status === 403) {
-        throw new EmbeddingError("key", "Voyage AI refused the API key.");
-      }
+      if (response.status === 401) throw new EmbeddingError("key", "Voyage AI refused the API key.");
+      if (response.status === 403) throw new EmbeddingError("forbidden", "Voyage AI refused requests from this server.");
+      if (response.status === 402) throw new EmbeddingError("quota", "Voyage AI says the account's allowance is used up.");
       if (response.status === 429) {
         gap = Math.min(MAX_GAP_MS, gap * 2);
-        failure = new EmbeddingError("rate-limit", "Voyage AI's rate limit was reached.");
-        const after = retryAfterMs(response);
-        if (after) {
-          // Not waited out past the caller's deadline.
-          if (after + MIN_ATTEMPT_MS > left()) break;
-          await sleep(Math.min(after, MAX_BACKOFF_MS));
+        failure = await rateLimitError(response);
+        // Waited out by the caller, outside this request, or not to be waited
+        // for at all: nothing more is asked of Voyage here.
+        if (failure.failure === "quota" || rateLimit === "defer") throw failure;
+        const after = failure.retryAfterMs;
+        if (after !== undefined) {
+          // Never tried again before Retry-After, and not waited out here
+          // when that is past the caller's deadline or longer than a backoff.
+          if (after > MAX_BACKOFF_MS || after + MIN_ATTEMPT_MS > left()) throw failure;
+          await sleep(after);
         }
         continue;
       }

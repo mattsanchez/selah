@@ -2,7 +2,7 @@ import { and, asc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 
 import type { Db } from "@/db/client";
 import { passageEmbedding, translation, verse } from "@/db/schema";
-import type { AiProvider } from "@/lib/ai/types";
+import type { AiProvider, EmbedOptions } from "@/lib/ai/types";
 import type { VerseRange } from "@/lib/bible/verse-id";
 
 import { buildWindows, textHash } from "./windows";
@@ -62,6 +62,8 @@ export type EmbedPassagesOptions = {
   // No new request once this time (epoch milliseconds) is near, and none
   // that would retry past it: for a request on Vercel, which has a time limit.
   deadline?: number;
+  // What the provider does on a rate limit (EmbedOptions).
+  rateLimit?: EmbedOptions["rateLimit"];
 };
 
 // How long before a deadline no new request is begun.
@@ -79,7 +81,7 @@ export async function embedPassages(
   db: Db,
   provider: AiProvider,
   translationIds: readonly string[],
-  { batchSize = 64, onProgress, limit = Infinity, deadline }: EmbedPassagesOptions = {},
+  { batchSize = 64, onProgress, limit = Infinity, deadline, rateLimit }: EmbedPassagesOptions = {},
 ): Promise<EmbedProgress & { embedded: number }> {
   const model = provider.embeddingModel;
   if (!model) throw new Error("This provider makes no embeddings.");
@@ -128,7 +130,7 @@ export async function embedPassages(
       const batch = pending.slice(at, at + Math.min(batchSize, limit - embedded));
       const vectors = await provider.embed(
         batch.map((window) => window.text),
-        { inputType: "document", deadline },
+        { inputType: "document", deadline, rateLimit },
       );
       await db
         .insert(passageEmbedding)

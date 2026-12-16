@@ -566,6 +566,14 @@ export const embeddingJob = pgTable(
     finishedAt: timestamp("finished_at", { withTimezone: true }),
     // Touched while it runs, so a run whose process died can be told from one still working.
     heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }),
+    // A rate limit's wait: no run is claimed, and so nothing is sent to the
+    // provider, before this. Held here so that it outlasts the request that
+    // met the limit, a reload, and every other tab.
+    retryAt: timestamp("retry_at", { withTimezone: true }),
+    // The rate-limit backoff's level: up one for each limit met with nothing
+    // saved since the last, down one after a step that saved something first.
+    // The wait grows with it, and a run whose level gets too high stops.
+    rateLimits: integer("rate_limits").notNull().default(0),
   },
   (table) => [check("embedding_job_single_row", sql`${table.id} = 1`)],
 );

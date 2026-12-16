@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 
 import { appUrl, ensureAppLogin } from "../../scripts/app-login";
 import { createStubProvider } from "@/lib/ai/stub";
+import type { EmbedOptions } from "@/lib/ai/types";
 import { clearAnswers, countAnswers, findAnswer, questionsUsed, releaseQuestion, reserveQuestion, saveAnswer, askKey } from "@/lib/ask/store";
 import { embedPendingItems } from "@/lib/embeddings/items";
 import { EmbeddingError } from "@/lib/ai/voyage";
@@ -487,19 +488,43 @@ describe.skipIf(!ADMIN_URL)("the served app as selah_app", { timeout: SLOW }, ()
       expect((await getEmbeddingStatus(job, provider, { items })).writing).toBe(1);
 
       // A provider that fails records why, keeps what was stored, and the next step resumes.
-      const failing = { ...provider, embed: vi.fn(async () => Promise.reject(new EmbeddingError("rate-limit", "429"))) };
+      const failing = { ...provider, embed: vi.fn(async () => Promise.reject(new EmbeddingError("unavailable", "503"))) };
       expect(await step(failing)).toBe("failed");
       expect(await stored()).toBe(first);
       const failed = await getEmbeddingStatus(job, provider, { items });
       expect(failed.state).toBe("failed");
-      expect(failed.message).toMatch(/rate limit.*continuing picks up from there/);
+      expect(failed.message).toMatch(/could not be reached.*continuing picks up from there/);
 
+      // A rate limit ends the step, deferred to the job row with Voyage's
+      // wait, and is not passed by another step, however it asks, until the
+      // database's clock says it is over.
+      const limited = {
+        ...provider,
+        embed: vi.fn(async (_texts: string[], options?: EmbedOptions) => {
+          expect(options?.rateLimit).toBe("defer");
+          throw new EmbeddingError("rate-limit", "429", { retryAfterMs: 3_600_000 });
+        }),
+      };
+      expect(await step(limited)).toBe("waiting");
+      expect(await stored()).toBe(first);
+      const waiting = await getEmbeddingStatus(job, provider, { items });
+      expect(waiting).toMatchObject({ state: "waiting", embedded: first, rateLimits: 1 });
+      expect(waiting.retryInMs).toBeGreaterThan(3_590_000);
       embed.mockClear();
+      expect(await step()).toBe("waiting");
+      expect(await claimJob(job, provider.embeddingModel!)).toBe(false);
+      expect(embed).not.toHaveBeenCalled();
+      // An hour later.
+      await freshAdmin.db.update(embeddingJob).set({ retryAt: sql`now() - interval '1 second'` });
+
       expect(await step()).toBe("more");
+      expect((await getEmbeddingStatus(job, provider, { items })).rateLimits).toBeUndefined();
       expect(await step()).toBe("done");
       // Ten windows (seedUsers() has a verse of its own), each once, then
       // the owner's note in what was left of the last step.
       expect(embed.mock.calls.map(([texts]) => texts.length)).toEqual([4, 2, 1]);
+      const [row] = await freshAdmin.db.select().from(embeddingJob);
+      expect([row.status, row.rateLimits, row.retryAt]).toEqual(["done", 0, null]);
       expect(await stored()).toBe(10);
       expect(await freshAdmin.db.$count(itemEmbedding)).toBe(1);
       const done = await getEmbeddingStatus(job, provider, { items });

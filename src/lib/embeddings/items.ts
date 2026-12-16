@@ -5,7 +5,7 @@ import type { Db } from "@/db/client";
 import { item, itemEmbedding } from "@/db/schema";
 import { loadAiProvider } from "@/lib/ai/load";
 import { hosted } from "@/lib/env";
-import type { AiProvider } from "@/lib/ai/types";
+import type { AiProvider, EmbedOptions } from "@/lib/ai/types";
 import type { Owner } from "@/lib/owner";
 import { parseDocument } from "@/lib/items/cards";
 import { markdownExcerpt } from "@/lib/items/markdown";
@@ -47,11 +47,11 @@ async function storeVectors(
   provider: AiProvider,
   model: string,
   rows: { id: string; text: string; hash: string }[],
-  deadline?: number,
+  options: Pick<EmbedOptions, "deadline" | "rateLimit">,
 ) {
   const vectors = await provider.embed(
     rows.map((row) => row.text),
-    { inputType: "document", deadline },
+    { inputType: "document", ...options },
   );
   await db
     .insert(itemEmbedding)
@@ -111,7 +111,17 @@ export async function embedPendingItems(
     ownerId,
     limit = Infinity,
     deadline,
-  }: { ids?: readonly string[]; ownerId?: string; limit?: number; deadline?: number } = {},
+    rateLimit,
+    onSaved,
+  }: {
+    ids?: readonly string[];
+    ownerId?: string;
+    limit?: number;
+    deadline?: number;
+    rateLimit?: EmbedOptions["rateLimit"];
+    // Told how many were saved, after each batch.
+    onSaved?: (count: number) => void;
+  } = {},
 ): Promise<{ embedded: number; waiting: number }> {
   const model = provider.embeddingModel;
   if (!model) return { embedded: 0, waiting: 0 };
@@ -122,8 +132,9 @@ export async function embedPendingItems(
   let embedded = 0;
   while (embedded < pending.length && embedded < limit && !pastDeadline(deadline)) {
     const batch = pending.slice(embedded, embedded + Math.min(ITEM_BATCH, limit - embedded));
-    await storeVectors(db, provider, model, batch, deadline);
+    await storeVectors(db, provider, model, batch, { deadline, rateLimit });
     embedded += batch.length;
+    onSaved?.(batch.length);
   }
   return { embedded, waiting: pending.length - embedded };
 }
