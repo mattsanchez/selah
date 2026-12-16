@@ -15,6 +15,11 @@ export type EmbedOptions = {
   // When the caller must have an answer by (epoch milliseconds): a provider
   // gives up rather than retry past it. A request on Vercel has a time limit.
   deadline?: number;
+  // On a rate limit: "wait" retries inside the call, as a short Retry-After
+  // or backoff allows; "defer" rejects at once with the provider's own
+  // Retry-After, if any (EmbeddingError), for a caller that waits outside
+  // the request: a hosted step, which must not sleep through a limit.
+  rateLimit?: "wait" | "defer";
 };
 
 export type AiMessage = {

@@ -42,6 +42,8 @@ export const LOG = path.join(DIRECTORY, "app.log");
 export const AI_URL = `https://localhost:${PORTS.ai}`;
 export const AI_KEYS = { anthropic: "sk-ant-e2e-stand-in-only-0f3c9a", voyage: "pa-e2e-stand-in-only-7d21b4" };
 export const AI_CALLS = path.join(DIRECTORY, "ai-calls.jsonl");
+// Where a test posts the Voyage stand-in's rate limits (scripts/e2e-hosted.ts).
+export const VOYAGE_LIMITS_PATH = "/test/voyage-limits";
 
 // Who e2e/hosted/first-owner.spec.ts made the site's owner, for the specs after it.
 export const OWNER_FILE = path.join(DIRECTORY, "owner.json");

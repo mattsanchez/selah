@@ -9,6 +9,7 @@ import {
   VOYAGE_EMBEDDING_MODEL,
   batchTexts,
   createVoyageProvider,
+  parseRetryAfter,
 } from "./voyage";
 
 const KEY = "pa-test-key-do-not-print";
@@ -180,6 +181,71 @@ describe("the Voyage provider", () => {
   it("does not answer questions: that is another provider's", async () => {
     const { provider } = setup(answer);
     await expect(provider.complete({ messages: [] })).rejects.toBeInstanceOf(AiDisabledError);
+  });
+});
+
+// What Voyage AI answered an account without a payment method, as reported
+// from the pilot's first index (its body is not documented).
+const REDUCED =
+  "You have not yet added your payment method in the billing page and will have reduced rate limits of 3 RPM and 10K TPM.";
+
+describe("the Voyage provider's rate limits", () => {
+  it("never retries before a Retry-After, and gives up with it when it is longer than a backoff", async () => {
+    const { provider, fetch, sleep } = setup(() => reply({ detail: REDUCED }, { status: 429, headers: { "Retry-After": "120" } }));
+    const error = await provider.embed(["x"], { inputType: "document" }).catch((caught) => caught);
+    expect(error).toMatchObject({ failure: "rate-limit", retryAfterMs: 120_000, reducedLimits: true });
+    // Once, and no wait cut short to try again.
+    expect(fetch).toHaveBeenCalledTimes(1);
+    for (const [ms] of sleep.mock.calls as unknown as [number][]) expect(ms).toBeLessThan(1_000);
+  });
+
+  it("leaves a deferred rate limit to the caller, at once, with Voyage's wait", async () => {
+    const { provider, fetch, sleep } = setup(() => reply({ detail: "Rate limit exceeded" }, { status: 429, headers: { "Retry-After": "3" } }));
+    const error = await provider.embed(["x"], { rateLimit: "defer", deadline: Date.now() + 25_000 }).catch((caught) => caught);
+    expect(error).toMatchObject({ failure: "rate-limit", retryAfterMs: 3_000, reducedLimits: false });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(sleep).not.toHaveBeenCalledWith(3_000);
+
+    const bare = setup(() => reply({}, { status: 429 }));
+    const without = await bare.provider.embed(["x"], { rateLimit: "defer" }).catch((caught) => caught);
+    expect(without).toMatchObject({ failure: "rate-limit" });
+    expect(without.retryAfterMs).toBeUndefined();
+    expect(bare.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("still retries a server error inside a deferred call", async () => {
+    const { provider, fetch } = setup((input, attempt) => (attempt === 0 ? reply({}, { status: 502 }) : answer(input)));
+    expect(await provider.embed(["x"], { rateLimit: "defer" })).toHaveLength(1);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("tells a spent allowance, a blocked server and a refused request from a rate limit, and retries none", async () => {
+    const cases: [Response, string][] = [
+      [reply({ detail: "You have exhausted your token quota." }, { status: 429 }), "quota"],
+      [reply({}, { status: 402 }), "quota"],
+      [reply({}, { status: 403 }), "forbidden"],
+      [reply({ detail: "Total number of tokens in the batch exceeds the limit" }, { status: 400 }), "request"],
+    ];
+    for (const [response, failure] of cases) {
+      const { provider, fetch } = setup(() => response.clone());
+      await expect(provider.embed(["x"])).rejects.toMatchObject({ failure });
+      expect(fetch).toHaveBeenCalledTimes(1);
+    }
+  });
+});
+
+describe("parseRetryAfter", () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+
+  it("reads seconds and HTTP dates", () => {
+    expect(parseRetryAfter("30", now)).toBe(30_000);
+    expect(parseRetryAfter("0", now)).toBe(0);
+    expect(parseRetryAfter("Wed, 16 Dec 2026 12:05:00 GMT", now)).toBe(300_000);
+    expect(parseRetryAfter("Wed, 16 Dec 2026 11:00:00 GMT", now)).toBe(0);
+  });
+
+  it("is undefined when there is nothing it can read", () => {
+    for (const value of [null, "", "soon", "-5", "1.5", "NaN"]) expect(parseRetryAfter(value, now)).toBeUndefined();
   });
 });
 

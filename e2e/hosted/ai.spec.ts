@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { AI_CALLS, AI_KEYS, OWNER_FILE } from "../../scripts/e2e-hosted-config";
+import { AI_CALLS, AI_KEYS, AI_URL, OWNER_FILE, VOYAGE_LIMITS_PATH } from "../../scripts/e2e-hosted-config";
 import { editor, writeAtEnd } from "../editor";
 import { account, enroll, person, signIn, withSql, type Person } from "./people";
 
@@ -18,7 +18,14 @@ import { account, enroll, person, signIn, withSql, type Person } from "./people"
 
 test.describe.configure({ mode: "serial" });
 
-type AiCall = { provider: "anthropic" | "voyage"; keyOk: boolean; texts: string[] };
+type AiCall = {
+  provider: "anthropic" | "voyage";
+  keyOk: boolean;
+  texts: string[];
+  at?: number;
+  status?: number;
+  retryAfter?: string;
+};
 
 const calls = (): AiCall[] =>
   existsSync(AI_CALLS)
@@ -49,8 +56,25 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
+  await limitVoyage({}).catch(() => {});
   for (const page of [owner, member, visitor]) await page?.context().close();
 });
+
+// Voyage's rate limits, as the stand-in is to apply them from now on.
+async function limitVoyage(limits: {
+  requests?: number;
+  windowMs?: number;
+  retryAfter?: "window" | "none";
+  body?: string;
+  next?: { status: number; retryAfter?: string; body?: string }[];
+}) {
+  expect((await owner.request.post(`${AI_URL}${VOYAGE_LIMITS_PATH}`, { data: limits })).ok()).toBe(true);
+}
+
+// What Voyage AI answers an account without a payment method (reported from
+// the pilot; Voyage does not document its 429 body).
+const REDUCED =
+  "You have not yet added your payment method in the billing page and will have reduced rate limits of 3 RPM and 10K TPM.";
 
 async function ask(page: Page, question: string) {
   const panel = page.locator("[data-ask-panel]");
@@ -115,7 +139,9 @@ test("keeps the saved keys sealed, out of every page and response", async () => 
   expect(calls()).toEqual([]);
 });
 
-test("embeds the Bible only when the owner asks, in bounded steps, each text once", async () => {
+test("embeds the Bible only when the owner asks, in bounded steps, each text once, through rate limits", async () => {
+  // Windows of half a minute and of a quarter, several times over.
+  test.setTimeout(480_000);
   await owner.goto("/settings");
   const panel = owner.locator("[data-embedding-steps]");
   await expect(panel).toHaveAttribute("data-embedding-state", "ready");
@@ -126,21 +152,84 @@ test("embeds the Bible only when the owner asks, in bounded steps, each text onc
   await expect(member.locator("[data-result]").first()).toBeVisible();
   expect(callsTo("voyage")).toEqual([]);
 
+  // A low limit, as an account without a payment method has: a few requests
+  // in a window longer than a step (BATCH_BUDGET_MS), and no Retry-After, so
+  // the page backs off, more each time, until the window rolls over.
+  await limitVoyage({ requests: 3, windowMs: 30_000, retryAfter: "none", body: REDUCED });
   await panel.getByRole("button", { name: "Start" }).click();
-  await expect(panel).toHaveAttribute("data-embedding-state", "done", { timeout: 120_000 });
+  await expect(panel).toHaveAttribute("data-embedding-state", "waiting", { timeout: 60_000 });
+  await expect(panel).toContainText("Paused for Voyage AI's rate limit");
+  await expect(panel).toContainText("no payment method");
+  // Met again before the window rolled over, and waited out longer.
+  await expect(panel).not.toHaveAttribute("data-rate-limits", /^[01]$/, { timeout: 60_000 });
+  // ...and then on, in the next window, without the owner.
+  const firstWindow = callsTo("voyage").filter((call) => call.status === 200).length;
+  await expect.poll(() => callsTo("voyage").filter((call) => call.status === 200).length, { timeout: 90_000 }).toBeGreaterThan(firstWindow);
+
+  // Stop ends a wait at once, and nothing more is sent.
+  await expect(panel).toHaveAttribute("data-embedding-state", "waiting", { timeout: 90_000 });
+  await panel.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Continue" })).toBeVisible();
+  const stopped = callsTo("voyage").length;
+  await owner.waitForTimeout(8_000);
+  expect(callsTo("voyage")).toHaveLength(stopped);
+
+  // A Retry-After far longer than any function may run: kept, shown, and
+  // waited out, by this tab, a reload and another tab alike.
+  await limitVoyage({ next: [{ status: 429, retryAfter: "7200", body: "Rate limit exceeded." }] });
+  await owner.reload();
+  await panel.getByRole("button", { name: "Continue" }).click();
+  // After the backoff the page was stopped in.
+  await expect(panel).toContainText("The next step starts in 2 hours", { timeout: 150_000 });
+  const told = callsTo("voyage");
+  expect(told.at(-1)).toMatchObject({ status: 429, retryAfter: "7200" });
+  await owner.reload();
+  await expect(panel).toHaveAttribute("data-embedding-state", "waiting");
+  await expect(panel).toContainText("may start in about 2 hours");
+  const other = await owner.context().newPage();
+  await other.goto("/settings");
+  const otherPanel = other.locator("[data-embedding-steps]");
+  await otherPanel.getByRole("button", { name: "Continue" }).click();
+  await expect(otherPanel).toContainText("The next step starts in 2 hours");
+  await otherPanel.getByRole("button", { name: "Stop", exact: true }).click();
+  expect(callsTo("voyage")).toHaveLength(told.length);
+  await other.close();
+  // Two hours on, by the database's clock.
+  await withSql((sql) => sql`update embedding_job set retry_at = now() - interval '1 second'`);
+
+  // Then on to the end, with Voyage's Retry-After to the end of each window,
+  // a shorter one with room for more, so that this test ends sooner.
+  await limitVoyage({ requests: 12, windowMs: 15_000, retryAfter: "window", body: REDUCED });
+  await owner.reload();
+  await panel.getByRole("button", { name: "Continue" }).click();
+  await expect(panel).toHaveAttribute("data-embedding-state", "done", { timeout: 300_000 });
   await expect(panel).toContainText("passages are embedded");
   await expect(panel.getByRole("button")).toHaveCount(0);
+  await limitVoyage({});
 
   const sent = callsTo("voyage");
   expect(sent.every((call) => call.keyOk)).toBe(true);
-  // Each request is small, and no passage is paid for twice.
+  // Each request is small, and no passage is paid for twice: every text was
+  // embedded once, whatever was refused.
   for (const call of sent) expect(call.texts.length).toBeLessThanOrEqual(128);
-  const texts = sent.flatMap((call) => call.texts);
+  const texts = sent.filter((call) => call.status === 200).flatMap((call) => call.texts);
   expect(new Set(texts).size).toBe(texts.length);
   const total = Number((await panel.textContent())!.match(/All ([\d,]+) passages/)![1].replaceAll(",", ""));
   expect(texts).toHaveLength(total);
   // More than one step's worth (BATCH_TEXTS), so it took more than one request to the app.
   expect(total).toBeGreaterThan(1_024);
+  // Never asked again before a Retry-After was over, nor at once after a
+  // 429 without one, and the limit was met with and without.
+  const refused = sent.filter((call) => call.status === 429);
+  expect(refused.some((call) => call.retryAfter === undefined)).toBe(true);
+  expect(refused.some((call) => call.retryAfter !== undefined && call.retryAfter !== "7200")).toBe(true);
+  for (const call of refused) {
+    const next = sent[sent.indexOf(call) + 1];
+    if (!next) continue;
+    const gap = next.at! - call.at!;
+    if (call.retryAfter === "7200") continue; // Waited out by moving the clock.
+    expect(gap).toBeGreaterThanOrEqual(call.retryAfter ? Number(call.retryAfter) * 1000 : 2_000);
+  }
 
   // A reload finds it done, and starts nothing.
   await owner.reload();
@@ -191,7 +280,7 @@ test("searches by meaning for signed-in people only, sending just the words sear
   await expect(member.getByRole("radio", { name: "Meaning" })).toBeChecked();
   await expect(member.locator("[data-result]").first()).toBeVisible();
   const sent = callsTo("voyage").slice(before);
-  expect(sent).toEqual([{ provider: "voyage", keyOk: true, texts: [query] }]);
+  expect(sent).toEqual([expect.objectContaining({ provider: "voyage", keyOk: true, texts: [query], status: 200 })]);
 });
 
 test("answers the owner alone, sends only the passage, its sources and the question, and keeps to the limit", async () => {

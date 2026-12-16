@@ -26,6 +26,7 @@ import {
   PUBLISHABLE_KEY,
   AUTH_URL,
   TOKEN_SECONDS,
+  VOYAGE_LIMITS_PATH,
 } from "./e2e-hosted-config";
 import { seedPilot } from "./pilot-checks";
 
@@ -233,8 +234,45 @@ function startGitHub() {
 // --- Anthropic and Voyage AI, as the app reaches them ---
 
 // What each request held, for the tests to check: which provider, whether the
-// key was the one saved in Settings, and the texts it was given.
-type AiCall = { provider: "anthropic" | "voyage"; keyOk: boolean; texts: string[] };
+// key was the one saved in Settings, the texts it was given, and for Voyage
+// when it came (epoch milliseconds), what it was answered, and any Retry-After.
+type AiCall = {
+  provider: "anthropic" | "voyage";
+  keyOk: boolean;
+  texts: string[];
+  at?: number;
+  status?: number;
+  retryAfter?: string;
+};
+
+// Voyage's rate limits, as a test sets them (VOYAGE_LIMITS in
+// scripts/e2e-hosted-config.ts): so many requests in a fixed window, each
+// one past them refused with a 429 as Voyage refuses it, with or without a
+// Retry-After; and a list of answers to give the next requests first, before
+// any limit. Off until a test turns it on.
+type VoyageLimits = {
+  requests?: number;
+  windowMs?: number;
+  // "window": the seconds left in the window, as its header; "none": no header.
+  retryAfter?: "window" | "none";
+  body?: string;
+  next?: { status: number; retryAfter?: string; body?: string }[];
+};
+let limits: VoyageLimits = {};
+let limitWindow = { start: 0, count: 0 };
+
+function voyageLimited(now: number): { status: number; retryAfter?: string; body?: string } | undefined {
+  const scripted = limits.next?.shift();
+  if (scripted) return scripted;
+  if (!limits.requests || !limits.windowMs) return undefined;
+  if (now - limitWindow.start >= limits.windowMs) limitWindow = { start: now, count: 0 };
+  if (limitWindow.count < limits.requests) {
+    limitWindow.count++;
+    return undefined;
+  }
+  const seconds = Math.ceil((limitWindow.start + limits.windowMs - now) / 1000);
+  return { status: 429, retryAfter: limits.retryAfter === "window" ? String(seconds) : undefined, body: limits.body };
+}
 
 // Answers as Anthropic's Messages API and Voyage AI's embeddings API do, over
 // HTTPS with the harness's own authority: the stub's canned answers, streamed
@@ -255,10 +293,26 @@ function startAiProviders() {
             response.writeHead(status, { "content-type": "application/json" });
             response.end(JSON.stringify(data));
           };
+          if (request.url === VOYAGE_LIMITS_PATH && request.method === "POST") {
+            limits = body;
+            limitWindow = { start: 0, count: 0 };
+            return json({ ok: true });
+          }
           if (request.url === "/v1/embeddings") {
             const keyOk = request.headers.authorization === `Bearer ${AI_KEYS.voyage}`;
-            appendFileSync(AI_CALLS, JSON.stringify({ provider: "voyage", keyOk, texts: body.input } satisfies AiCall) + "\n");
+            const at = Date.now();
+            const limited = keyOk ? voyageLimited(at) : undefined;
+            const status = !keyOk ? 401 : (limited?.status ?? 200);
+            const call: AiCall = { provider: "voyage", keyOk, texts: body.input, at, status, retryAfter: limited?.retryAfter };
+            appendFileSync(AI_CALLS, JSON.stringify(call) + "\n");
             if (!keyOk) return json({ detail: "Provided API key is invalid." }, 401);
+            if (limited) {
+              response.writeHead(limited.status, {
+                "content-type": "application/json",
+                ...(limited.retryAfter === undefined ? {} : { "retry-after": limited.retryAfter }),
+              });
+              return response.end(JSON.stringify({ detail: limited.body ?? "Rate limit exceeded." }));
+            }
             const vectors = await stub.embed(body.input);
             return json({ object: "list", data: vectors.map((embedding, index) => ({ object: "embedding", embedding, index })) });
           }
