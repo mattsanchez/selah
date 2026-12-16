@@ -4,11 +4,13 @@ import { ownerDb } from "@/db/app";
 import type { Db } from "@/db/client";
 import { item, itemEmbedding } from "@/db/schema";
 import { loadAiProvider } from "@/lib/ai/load";
+import { hosted } from "@/lib/env";
 import type { AiProvider } from "@/lib/ai/types";
 import type { Owner } from "@/lib/owner";
 import { parseDocument } from "@/lib/items/cards";
 import { markdownExcerpt } from "@/lib/items/markdown";
 
+import { pastDeadline } from "./passages";
 import { textHash } from "./windows";
 
 // The vectors of the owner's reflections and notes. A highlight has none: its
@@ -18,6 +20,7 @@ import { textHash } from "./windows";
 // scheduleItemEmbedding() and returns; the call happens a little later, once
 // the writer has paused, and a failure here is forgotten: the item is still
 // found by its words, and the next save or `embedPendingItems` tries again.
+// A hosted install schedules nothing (see scheduleItemEmbedding()).
 
 // A long reflection: enough to know what it is about, at a bounded cost.
 const MAX_TEXT_CHARS = 8_000;
@@ -39,10 +42,16 @@ export function itemEmbeddingText({ kind, title, markdown, note }: Embeddable): 
     .join("\n");
 }
 
-async function storeVectors(db: Db, provider: AiProvider, model: string, rows: { id: string; text: string; hash: string }[]) {
+async function storeVectors(
+  db: Db,
+  provider: AiProvider,
+  model: string,
+  rows: { id: string; text: string; hash: string }[],
+  deadline?: number,
+) {
   const vectors = await provider.embed(
     rows.map((row) => row.text),
-    { inputType: "document" },
+    { inputType: "document", deadline },
   );
   await db
     .insert(itemEmbedding)
@@ -53,15 +62,19 @@ async function storeVectors(db: Db, provider: AiProvider, model: string, rows: {
     });
 }
 
-// Brings the vector of each non-highlight item that needs one up to date, or
-// drops it when the item no longer has any text. Rejects when the provider fails.
-export async function embedPendingItems(
+type PendingItems = {
+  // Items whose vector is missing or out of date, with the text to embed.
+  pending: { id: string; text: string; hash: string }[];
+  // Items with a vector and no text any more.
+  emptied: string[];
+};
+
+// What embedPendingItems() would do, without doing it.
+export async function findPendingItems(
   db: Db,
-  provider: AiProvider,
+  model: string,
   { ids, ownerId }: { ids?: readonly string[]; ownerId?: string } = {},
-): Promise<number> {
-  const model = provider.embeddingModel;
-  if (!model) return 0;
+): Promise<PendingItems> {
   const rows = await db
     .select({
       id: item.id,
@@ -75,20 +88,44 @@ export async function embedPendingItems(
     .leftJoin(itemEmbedding, and(eq(itemEmbedding.itemId, item.id), eq(itemEmbedding.model, model)))
     .where(and(ne(item.kind, "highlight"), ownerId ? eq(item.ownerId, ownerId) : undefined, ids ? inArray(item.id, [...ids]) : undefined));
 
-  const pending = [];
+  const result: PendingItems = { pending: [], emptied: [] };
   for (const row of rows) {
     const text = itemEmbeddingText(row);
-    if (text && textHash(text) !== row.hash) pending.push({ id: row.id, text, hash: textHash(text) });
-    if (!text && row.hash) {
-      await db
-        .delete(itemEmbedding)
-        .where(and(eq(itemEmbedding.itemId, row.id), eq(itemEmbedding.model, model)));
-    }
+    if (text && textHash(text) !== row.hash) result.pending.push({ id: row.id, text, hash: textHash(text) });
+    if (!text && row.hash) result.emptied.push(row.id);
   }
-  for (let at = 0; at < pending.length; at += 32) {
-    await storeVectors(db, provider, model, pending.slice(at, at + 32));
+  return result;
+}
+
+const ITEM_BATCH = 32;
+
+// Brings the vector of each non-highlight item that needs one up to date, or
+// drops it when the item no longer has any text: at most `limit` of them, and
+// none begun past `deadline` (see embedPassages()). Returns how many were
+// embedded and how many still wait. Rejects when the provider fails.
+export async function embedPendingItems(
+  db: Db,
+  provider: AiProvider,
+  {
+    ids,
+    ownerId,
+    limit = Infinity,
+    deadline,
+  }: { ids?: readonly string[]; ownerId?: string; limit?: number; deadline?: number } = {},
+): Promise<{ embedded: number; waiting: number }> {
+  const model = provider.embeddingModel;
+  if (!model) return { embedded: 0, waiting: 0 };
+  const { pending, emptied } = await findPendingItems(db, model, { ids, ownerId });
+  for (const id of emptied) {
+    await db.delete(itemEmbedding).where(and(eq(itemEmbedding.itemId, id), eq(itemEmbedding.model, model)));
   }
-  return pending.length;
+  let embedded = 0;
+  while (embedded < pending.length && embedded < limit && !pastDeadline(deadline)) {
+    const batch = pending.slice(embedded, embedded + Math.min(ITEM_BATCH, limit - embedded));
+    await storeVectors(db, provider, model, batch, deadline);
+    embedded += batch.length;
+  }
+  return { embedded, waiting: pending.length - embedded };
 }
 
 const timers = ((globalThis as typeof globalThis & { selahEmbedTimers?: Map<string, NodeJS.Timeout> }).selahEmbedTimers ??=
@@ -96,7 +133,12 @@ const timers = ((globalThis as typeof globalThis & { selahEmbedTimers?: Map<stri
 
 // Embeds this item of theirs shortly, as them, once saves of it have stopped coming. Returns at
 // once, and cannot fail: there may be no key, no network, or no such item by then.
+//
+// Not on a hosted install: a serverless function may be frozen or gone by
+// then, and a call there must answer to the owner. Its writing waits for the
+// owner's next run in Settings (runEmbeddingBatch()), which embeds it.
 export function scheduleItemEmbedding(owner: Owner, id: string, delayMs = DEBOUNCE_MS): void {
+  if (hosted()) return;
   clearTimeout(timers.get(id));
   const timer = setTimeout(() => {
     timers.delete(id);

@@ -4,13 +4,14 @@ import { redirect } from "next/navigation";
 
 import { FirstBootSteps, STALLED_MESSAGE } from "@/components/first-boot-status";
 import { FormMessage } from "@/components/ui/field";
-import { adminDb, configDb, jobDb, publicDb } from "@/db/app";
+import { adminDb, configDb, jobDb, ownerDb, publicDb } from "@/db/app";
 import { AI_KEY_NAMES, AI_KEYS, getAiKeySources } from "@/lib/ai/keys";
 import { loadAiProvider } from "@/lib/ai/load";
 import { countAnswers, dailyCap, questionsUsed } from "@/lib/ask/store";
 import { requireInstallOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
 import { getEmbeddingStatus } from "@/lib/embeddings/job";
+import { hosted } from "@/lib/env";
 import { getFirstBootStatus } from "@/lib/first-boot/store";
 import { getSite, getSiteSettings } from "@/lib/site";
 
@@ -19,6 +20,10 @@ import { EmbeddingPanel } from "./embedding-panel";
 import { SettingsForm } from "./settings-form";
 
 export const metadata: Metadata = { title: "Settings", robots: { index: false } };
+
+// Hosted, a step of embedding (embedNextBatchAction) runs inside its request,
+// for at most BATCH_BUDGET_MS of calls; this leaves room for the rest.
+export const maxDuration = 60;
 
 // The owner's settings: what setup asked for, changeable later.
 export default async function SettingsPage() {
@@ -32,7 +37,11 @@ export default async function SettingsPage() {
     listTranslations(publicDb(), site.defaultTranslationId),
     getAiKeySources(),
     getFirstBootStatus(configDb()),
-    getEmbeddingStatus(jobDb(owner), provider, { defaultId: site.defaultTranslationId }),
+    getEmbeddingStatus(jobDb(owner), provider, {
+      defaultId: site.defaultTranslationId,
+      // Hosted, the owner's writing waits for a step here (scheduleItemEmbedding()).
+      ...(hosted() ? { items: { db: ownerDb(owner), ownerId: owner.id } } : {}),
+    }),
     questionsUsed(adminDb(owner)),
     countAnswers(adminDb(owner)),
   ]);
@@ -114,7 +123,7 @@ export default async function SettingsPage() {
         <h2 id="meaning-heading" className="font-serif text-2xl tracking-tight">
           Meaning search
         </h2>
-        <EmbeddingPanel status={embeddings} />
+        <EmbeddingPanel status={embeddings} steps={hosted()} />
       </section>
 
       <section aria-labelledby="export-heading" className="mt-12 space-y-3">

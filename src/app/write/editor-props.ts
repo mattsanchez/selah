@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import type { PostEditorProps } from "@/components/editor/post-editor";
 import { loginDb } from "@/db/app";
 import type { Db } from "@/db/client";
+import { askProviderFor } from "@/lib/ai/access";
 import { loadAiProvider } from "@/lib/ai/load";
 import { listTranslations } from "@/lib/bible/passage";
 import { formatReference } from "@/lib/bible/reference";
@@ -81,7 +82,8 @@ export async function editorProps(db: Db, { owner, item, kind, anchor, back }: E
         }
       : undefined;
 
-  const { embeddingModel, answerModel } = await loadAiProvider();
+  const { embeddingModel } = await loadAiProvider();
+  const ask = (await askProviderFor(owner)) !== null;
   const firstCard = parseDocument(markdown).find((segment) => segment.type === "card");
   const studyCookie = (await cookies()).get(STUDY_COOKIE)?.value;
   return {
@@ -97,7 +99,7 @@ export async function editorProps(db: Db, { owner, item, kind, anchor, back }: E
     visibility: item?.visibility ?? "private",
     publishedAt: item?.publishedAt?.toISOString() ?? null,
     translations: translations.map(translationInfo),
-    ask: answerModel !== null,
+    ask,
     meaningTranslations: await embeddedTranslations(db, embeddingModel, translations.map(({ id }) => id)),
     passages,
     anchor: noteAnchor,

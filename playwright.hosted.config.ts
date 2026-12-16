@@ -22,10 +22,17 @@ export default defineConfig({
   // an operator and owner would, before the others, which share it, start.
   // Recovering that owner changes which account signs in as them, so it runs
   // last, after every spec that shares them.
+  // Ask and meaning search change the site's settings for everyone, so they
+  // run on their own between the two.
   projects: [
     { name: "first-owner", testMatch: "first-owner.spec.ts" },
-    { name: "hosted", testIgnore: ["first-owner.spec.ts", "recover-owner.spec.ts"], dependencies: ["first-owner"] },
-    { name: "recover-owner", testMatch: "recover-owner.spec.ts", dependencies: ["hosted"] },
+    {
+      name: "hosted",
+      testIgnore: ["first-owner.spec.ts", "ai.spec.ts", "recover-owner.spec.ts"],
+      dependencies: ["first-owner"],
+    },
+    { name: "ai", testMatch: "ai.spec.ts", dependencies: ["hosted"] },
+    { name: "recover-owner", testMatch: "recover-owner.spec.ts", dependencies: ["ai"] },
   ],
   webServer: {
     command: "pnpm e2e:serve:hosted",

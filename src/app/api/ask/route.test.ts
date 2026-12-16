@@ -14,11 +14,13 @@ const mocks = vi.hoisted(() => ({
   cards: vi.fn(),
   related: vi.fn(),
   site: vi.fn(),
+  isInstallOwner: vi.fn(),
 }));
 
 vi.mock("@/lib/auth/owner", () => ({ getOwner: mocks.getOwner }));
 vi.mock("@/lib/ai/load", () => ({ loadAiProvider: mocks.loadAiProvider }));
-vi.mock("@/db/app", () => ({ adminDb: () => ({}), publicDb: () => ({}) }));
+vi.mock("@/db/app", () => ({ adminDb: () => ({}), publicDb: () => ({}), loginDb: () => ({}) }));
+vi.mock("@/lib/owner", () => ({ isInstallOwner: mocks.isInstallOwner }));
 vi.mock("@/lib/bible/passage", () => ({
   listTranslations: async () => [{ id: "bsb", abbrev: "BSB", name: "BSB", attribution: "", sourceUrl: "" }],
 }));
@@ -48,6 +50,7 @@ beforeEach(() => {
   mocks.cards.mockReset().mockResolvedValue([]);
   mocks.related.mockReset().mockResolvedValue({ passages: [], meaning: false });
   mocks.site.mockReset().mockResolvedValue({ ask: { dailyCap: 9 } });
+  mocks.isInstallOwner.mockReset().mockResolvedValue(true);
 });
 
 describe.each(calls)("%s", (_, call) => {
@@ -58,6 +61,19 @@ describe.each(calls)("%s", (_, call) => {
     expect(mocks.loadAiProvider).not.toHaveBeenCalled();
     expect(mocks.preflight).not.toHaveBeenCalled();
     expect(mocks.cards).not.toHaveBeenCalled();
+  });
+
+  it("is not there for another account on the install, and spends nothing of the owner's", async () => {
+    mocks.getOwner.mockResolvedValue({ id: "member", email: "m@example.org" });
+    mocks.isInstallOwner.mockResolvedValue(false);
+    const response = await call();
+    expect(response.status).toBe(404);
+    expect(await response.json()).toEqual({ error: "Ask is off on this install." });
+    expect(mocks.isInstallOwner).toHaveBeenCalledWith({}, "member");
+    expect(mocks.loadAiProvider).not.toHaveBeenCalled();
+    expect(mocks.preflight).not.toHaveBeenCalled();
+    expect(mocks.cards).not.toHaveBeenCalled();
+    expect(mocks.related).not.toHaveBeenCalled();
   });
 
   it("is not there on an install that cannot answer", async () => {

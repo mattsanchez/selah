@@ -27,7 +27,8 @@ const keyed = (env: Env, keys: ProviderKeys) => ({
 });
 
 // AI_PROVIDER decides when it is set: "stub" for tests, "none" to keep AI off
-// whatever keys there are, "claude" or "voyage" for that provider alone.
+// whatever keys there are, "claude" or "voyage" for that provider alone, and
+// "claude+voyage" for either or both, as their keys allow.
 // Unset, each key turns on its provider: either, both or neither. A provider
 // that needs a key it has not got is the same as none.
 export function resolveAiProviderName(
@@ -40,7 +41,8 @@ export function resolveAiProviderName(
   if ((AI_PROVIDER_NAMES as readonly string[]).includes(value)) {
     if (value === "voyage" && !voyage) return "none";
     if (value === "claude" && !claude) return "none";
-    if (value === "claude+voyage" && !(claude && voyage)) return "none";
+    // Both allowed: each is on once it has its key.
+    if (value === "claude+voyage") return claude && voyage ? "claude+voyage" : claude ? "claude" : voyage ? "voyage" : "none";
     return value as AiProviderName;
   }
   throw new Error(
@@ -66,16 +68,21 @@ function composeProviders(answers: AiProvider, embeddings: AiProvider): AiProvid
 // always run with "stub". Application code wants loadAiProvider()
 // (src/lib/ai/load.ts), which also reads the keys saved in settings.
 export function getAiProvider(env: Env = process.env, keys: ProviderKeys = {}): AiProvider {
-  const { claude, voyage } = keyed(env, keys);
+  const { claude: claudeKey, voyage: voyageKey } = keyed(env, keys);
+  const origin = (name: string) => env[name]?.trim() || undefined;
+  const claude = () =>
+    createClaudeProvider({ apiKey: claudeKey!, origin: origin("SELAH_TEST_ANTHROPIC_ORIGIN") });
+  const voyage = () =>
+    createVoyageProvider({ apiKey: voyageKey!, origin: origin("SELAH_TEST_VOYAGE_ORIGIN") });
   switch (resolveAiProviderName(env, keys)) {
     case "stub":
       return createStubProvider({ chunkDelayMs: env.AI_STUB_CHUNK_DELAY_MS ? Number(env.AI_STUB_CHUNK_DELAY_MS) : 0 });
     case "voyage":
-      return createVoyageProvider({ apiKey: voyage! });
+      return voyage();
     case "claude":
-      return createClaudeProvider({ apiKey: claude! });
+      return claude();
     case "claude+voyage":
-      return composeProviders(createClaudeProvider({ apiKey: claude! }), createVoyageProvider({ apiKey: voyage! }));
+      return composeProviders(claude(), voyage());
     case "none":
       return noneProvider;
   }

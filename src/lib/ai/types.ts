@@ -10,7 +10,12 @@ export const EMBEDDING_DIMENSIONS = 1024;
 
 // What a text is for. A provider may read a search differently from the
 // documents it searches.
-export type EmbedOptions = { inputType?: "query" | "document" };
+export type EmbedOptions = {
+  inputType?: "query" | "document";
+  // When the caller must have an answer by (epoch milliseconds): a provider
+  // gives up rather than retry past it. A request on Vercel has a time limit.
+  deadline?: number;
+};
 
 export type AiMessage = {
   role: "user" | "assistant";

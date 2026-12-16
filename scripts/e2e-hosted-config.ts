@@ -6,7 +6,7 @@ import path from "node:path";
 
 const base = Number(process.env.E2E_PORT || 3000) + 10;
 
-export const PORTS = { app: base, next: base + 1, auth: base + 2, gotrue: base + 3, github: base + 4, db: base + 5 };
+export const PORTS = { app: base, next: base + 1, auth: base + 2, gotrue: base + 3, github: base + 4, db: base + 5, ai: base + 6 };
 export const APP_URL = `https://localhost:${PORTS.app}`;
 export const AUTH_URL = `https://localhost:${PORTS.auth}`;
 export const ISSUER = `${AUTH_URL}/auth/v1`;
@@ -36,5 +36,12 @@ export const TOKEN_SECONDS = 70;
 
 export const DIRECTORY = path.resolve(".data/e2e-hosted");
 export const LOG = path.join(DIRECTORY, "app.log");
+// The stand-ins for Anthropic's and Voyage AI's APIs (scripts/e2e-hosted.ts),
+// the keys they take, as an owner types them in Settings, and where they write
+// down every request they are sent, for e2e/hosted/ai.spec.ts to read.
+export const AI_URL = `https://localhost:${PORTS.ai}`;
+export const AI_KEYS = { anthropic: "sk-ant-e2e-stand-in-only-0f3c9a", voyage: "pa-e2e-stand-in-only-7d21b4" };
+export const AI_CALLS = path.join(DIRECTORY, "ai-calls.jsonl");
+
 // Who e2e/hosted/first-owner.spec.ts made the site's owner, for the specs after it.
 export const OWNER_FILE = path.join(DIRECTORY, "owner.json");

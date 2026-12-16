@@ -26,7 +26,8 @@ Its assertions go where `PENDING` is in `scripts/pilot-checks.ts` once it is dec
 | `SELAH_SECRET` | | yes, Sensitive | |
 | `SELAH_DATABASE_CA`: the project's CA certificate, as PEM text. Public, not a secret | for `pnpm pilot check` | yes | where it is downloaded |
 | `SELAH_SUPABASE_URL`, `SELAH_SIGN_IN_PROVIDER`, `SELAH_URL` | for the owner's links and checks | yes | |
-| `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_HOSTED=1`, `AI_PROVIDER=none` | for checks and `pnpm accounts invite` | yes | |
+| `SELAH_SUPABASE_PUBLISHABLE_KEY`, `SELAH_HOSTED=1`, `AI_PROVIDER` (`none`, or [AI on](#ask-and-meaning-search)) | for checks and `pnpm accounts invite` | yes | |
+| The Anthropic and Voyage AI keys | | **never**: the owner saves them in Settings, sealed with `SELAH_SECRET` | |
 | The OAuth client's secret | | | provider settings only |
 | A secret or `service_role` API key | **not used** | **never** | |
 
@@ -172,6 +173,46 @@ Dashboard names are as the vendors' documentation had them on 2026-11-29; where 
     ```sh
     pnpm pilot check --users <A>,<B>
     ```
+
+## Ask and meaning search
+
+Both are off unless the operator turns them on and the owner saves a key. Neither changes what is checked above: the database's login, `verify-full`, the secret and sign-in are refused as before.
+
+**Settings.** `AI_PROVIDER` must be set on a hosted install, to one of:
+
+| `AI_PROVIDER` | Ask (Anthropic) | Meaning search (Voyage AI) |
+| :--- | :--- | :--- |
+| `none` | off | off |
+| `claude` | on once the owner saves an Anthropic key | off |
+| `voyage` | off | on once the owner saves a Voyage AI key and runs the embedding |
+| `claude+voyage` | as `claude` | as `voyage` |
+
+Unset, `stub` or anything else refuses to start. The owner pastes each key under "AI keys" in Settings; it is stored in `site.settings`, sealed with `SELAH_SECRET`, and never sent to a browser, returned by an action or logged. Do not put `ANTHROPIC_API_KEY` or `VOYAGE_API_KEY` in Vercel: they would win over the saved keys, which the owner cannot then change or remove. Removing a key in Settings turns its feature off at the next request. `SELAH_TEST_ANTHROPIC_ORIGIN` and `SELAH_TEST_VOYAGE_ORIGIN` are for the hosted tests' stand-ins only; `pnpm pilot env` fails if either is set.
+
+**What calls a provider, who can make it happen, and what is sent.** Nothing calls a provider at deployment, at startup, on saving a key or on a save in the editor.
+
+| Action | Who | Provider | What is sent |
+| :--- | :--- | :--- | :--- |
+| A question in Ask (reader or editor) | the site's owner only; a member is told Ask is off, and a visitor to sign in | Anthropic | Ask's [fixed context](ask.md#what-is-sent): the passage's verses and footnotes, commentary and study notes on it, cross references and related passages, the question and up to three earlier turns of that conversation. No highlights, notes, reflections, account details or settings |
+| The same question, for its related passages | as above | Voyage AI | the question's text, once (repeats come from a cache) |
+| "Test the key" in Settings | the owner | Anthropic | "Say OK." |
+| Start or Continue under "Meaning search" in Settings | the owner | Voyage AI | the Bible's verse windows in the BSB, the WEB and the site's default translation if it is stored here, then the owner's own notes and reflections (title, note and words; not passage cards or highlights), at most 1,024 texts per step |
+| A search on `/search`, in the editor's study panel, or among one's own items, by meaning or both | signed-in people only, once the Bible is embedded; a visitor's search is by keyword alone, whatever its `mode` | Voyage AI | the words searched for, once (repeats come from a cache, and past 60 new searches a minute in one instance, searches go by keyword) |
+
+Reading, keyword search, related passages in the study panel and anything a visitor does call no provider: related passages compare vectors already stored.
+
+**Embedding on Vercel.** A function stops when its answer is sent, so nothing runs in the background there. On a hosted install the owner's Start or Continue runs one bounded step inside its own request: at most 1,024 texts and about 25 seconds of calls to Voyage AI (the Settings page allows 60 seconds a request), then the page asks for the next step while there is more and the page is open. Stop, closing the page or a failed step ends it. The stored vectors are the cursor: a step embeds only windows and items without a current vector, so continuing never pays for anything twice and a step that was cut off is resumed by the next one. The `embedding_job` row lets one step run at a time; another tab is told a run is going and follows it, and a step whose function died is free to continue two minutes after its last heartbeat. A saved note or reflection is not embedded on save on a hosted install; Settings counts what is waiting, and Continue embeds it. The first run on the fixture is about 3,800 windows, four steps; the full BSB and WEB are about 4 million tokens (about $0.25), dozens of steps.
+
+**Deploying it.** These are separate from the repository's tests, which use stand-ins for both providers (`e2e/hosted/ai.spec.ts`) and call neither. Only with the owner's go-ahead:
+
+1. In Vercel, Production: `AI_PROVIDER=claude+voyage` (or the one feature wanted). Redeploy. `pnpm pilot env` in the runtime shell passes with it.
+2. The owner opens Settings: both keys show as saved, and "Test the key" says the key works. This is the first real call to Anthropic.
+3. The owner asks one question in the reader, and checks the answer and its sources. Settings shows one question used today; the daily limit applies.
+4. The owner presses Start under "Meaning search" and keeps the page open until it says all passages are embedded. If a step fails, the message says why; Continue picks up from there.
+5. Signed out, a search for words that are in no verse together finds nothing by meaning and shows no mode choice; signed in, the same search finds passages by meaning.
+6. Afterwards, the providers' dashboards show the usage expected, and Vercel's logs show no key.
+
+To turn either off again: `AI_PROVIDER=none` and redeploy, or remove the key in Settings.
 
 ## Recovering the owner
 
@@ -349,4 +390,5 @@ Vercel's [function](https://vercel.com/docs/functions/limitations) and [environm
 | The project's JWKS, its version of Auth, only one provider on | `pilot auth`. Passing it is not a sign-in: the checks by hand are |
 | Redirect allowlist, Site URL, manual linking off, the hook | Dashboard, by hand. The checks by hand show the hook |
 | Key rotation, rate limits, refresh across instances | Not covered |
+| Real Anthropic and Voyage AI calls from Vercel; a step of embedding within the function's time limit there; the providers' rate limits on the owner's accounts | [Deploying Ask and meaning search](#ask-and-meaning-search), steps 2 to 6. Never exercised: the tests use stand-ins |
 | WebKit, Firefox and phones | Not covered |

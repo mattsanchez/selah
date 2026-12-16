@@ -128,7 +128,7 @@ Ten wrong passwords for an email within fifteen minutes lock password sign-in fo
 When `SMTP_URL`, `EMAIL_FROM` and `SELAH_URL` are all set, the sign-in page also offers to email a sign-in link; the link works once, for fifteen minutes, and is only ever sent to the owner's address.
 Sessions are encrypted cookies that last 30 days and survive restarts and upgrades.
 
-**AI keys.** AI is off until there is a key; everything else works without one. An Anthropic key turns on [Ask](#ask); a Voyage AI key turns on [meaning search](#meaning-search). Either works without the other.
+**AI keys.** AI is off until there is a key; everything else works without one. An Anthropic key turns on [Ask](#ask); a Voyage AI key turns on [meaning search](#meaning-search). Either works without the other. A hosted install also needs the operator's `AI_PROVIDER`, embeds only while the owner's Settings page is open, and searches by meaning for signed-in people only: see [the pilot runbook](docs/pilot.md#ask-and-meaning-search).
 A key can come from the environment (`ANTHROPIC_API_KEY`, `VOYAGE_API_KEY`), which takes precedence, or be saved at setup or in Settings.
 A saved key is encrypted (AES-256-GCM) with a key derived from the install's secret before it goes into the database, so a database dump alone does not reveal it.
 Once saved it is never sent back to the browser, not even masked: Settings says only that a key is saved, and lets you replace or remove it.

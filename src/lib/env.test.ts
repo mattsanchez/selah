@@ -72,11 +72,26 @@ describe("hostedProblems", () => {
       // postgres.js would take the last.
       ["SELAH_APP_DATABASE_URL", "postgres://selah_app:p@db/postgres?sslmode=verify-full&sslmode=disable"],
       ["SELAH_DATABASE_CA", "/path/to/ca.crt"],
+      ["AI_PROVIDER", "stub"],
+      ["AI_PROVIDER", "anthropic"],
+      ["SELAH_TEST_ANTHROPIC_ORIGIN", "http://127.0.0.1:9"],
+      ["SELAH_TEST_VOYAGE_ORIGIN", "https://u:p@stand-in.test"],
     ]) {
       const problems = hostedProblems({ ...good, [key]: value });
       expect(problems).toHaveLength(1);
       expect(problems[0]).toContain(key);
     }
+  });
+
+  it("accepts AI turned on explicitly, keeping every other check", () => {
+    for (const provider of ["none", "claude", "voyage", "claude+voyage", " Claude+Voyage "]) {
+      expect(hostedProblems({ ...good, AI_PROVIDER: provider })).toEqual([]);
+    }
+    expect(hostedProblems({ ...good, AI_PROVIDER: "claude+voyage", DATABASE_URL: "postgres://p@db/x" })).toHaveLength(1);
+    expect(
+      hostedProblems({ ...good, AI_PROVIDER: "claude+voyage", SELAH_APP_DATABASE_URL: "postgres://selah_app:p@db/x" }),
+    ).toHaveLength(1);
+    expect(hostedProblems({ ...good, SELAH_TEST_VOYAGE_ORIGIN: "https://localhost:4444" })).toEqual([]);
   });
 });
 

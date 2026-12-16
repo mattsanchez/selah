@@ -236,6 +236,12 @@ describe("the pilot's runtime environment", () => {
     }
   });
 
+  it("passes with AI off or explicitly on", () => {
+    for (const AI_PROVIDER of ["none", "claude", "voyage", "claude+voyage"]) {
+      expect(problems(checkEnvironment({ ...env, AI_PROVIDER }))).toEqual([]);
+    }
+  });
+
   it.each([
     ["the migrating login", { DATABASE_URL: "postgres://postgres:x@h/postgres" }],
     ["a secret key", { SELAH_SUPABASE_PUBLISHABLE_KEY: "sb_secret_x" }],
@@ -244,6 +250,10 @@ describe("the pilot's runtime environment", () => {
     ["part of sign-in", { SELAH_SIGN_IN_PROVIDER: "" }],
     ["another provider", { SELAH_SIGN_IN_PROVIDER: "email" }],
     ["not hosted", { SELAH_HOSTED: "" }],
+    ["AI left to the keys", { AI_PROVIDER: "" }],
+    ["made-up answers", { AI_PROVIDER: "stub" }],
+    ["a stand-in for Anthropic", { AI_PROVIDER: "claude", SELAH_TEST_ANTHROPIC_ORIGIN: "https://stand-in.example" }],
+    ["a stand-in for Voyage AI", { SELAH_TEST_VOYAGE_ORIGIN: "https://stand-in.example" }],
   ])("fails with %s", (_, change) => {
     expect(problems(checkEnvironment({ ...env, ...change }))).not.toEqual([]);
   });

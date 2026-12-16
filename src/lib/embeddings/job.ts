@@ -5,7 +5,7 @@ import { embeddingJob } from "@/db/schema";
 import type { AiProvider } from "@/lib/ai/types";
 import { EmbeddingError } from "@/lib/ai/voyage";
 
-import { embedPendingItems } from "./items";
+import { embedPendingItems, findPendingItems } from "./items";
 import { countEmbedded, countWindows, embedPassages, embeddingTargets } from "./passages";
 
 // The run that embeds the Bible, then any items still waiting. It is started
@@ -98,13 +98,87 @@ export async function runEmbeddingJob(
         log(`${done} of ${total} windows`);
       },
     });
-    const embedded = await embedPendingItems(items?.db ?? db, provider, { ownerId: items?.ownerId });
+    const { embedded } = await embedPendingItems(items?.db ?? db, provider, { ownerId: items?.ownerId });
     if (embedded > 0) log(`${embedded} items`);
     await touch({ status: "done", finishedAt: new Date() });
     return "done";
   } catch (error) {
     const message = jobFailureMessage(error);
     log(message);
+    await touch({ status: "failed", message, finishedAt: new Date() }).catch(() => {});
+    return "failed";
+  } finally {
+    clearInterval(beat);
+  }
+}
+
+// A batch's share of the work on a hosted install: enough windows to be worth
+// a request, few enough to be done well inside a Vercel function's time.
+export const BATCH_TEXTS = 1_024;
+export const BATCH_BUDGET_MS = 25_000;
+
+// "more": stopped at its limit, with more to do. "done": nothing is left.
+export type BatchResult = "more" | "done" | "failed" | "busy";
+
+// One bounded step of the same work as runEmbeddingJob(), for a hosted
+// install, where nothing may run after the request that started it: at most
+// `limit` texts, and no request begun after `budgetMs`, all inside this call.
+// The owner's page calls it again for the next step. What is stored is the
+// cursor: each step embeds only what has no current vector, so a step that
+// failed or was cut off is resumed by the next, and repeating one costs
+// nothing. The job row keeps it to one step at a time.
+export async function runEmbeddingBatch(
+  db: Db,
+  provider: AiProvider,
+  {
+    defaultId,
+    items,
+    limit = BATCH_TEXTS,
+    budgetMs = BATCH_BUDGET_MS,
+  }: {
+    defaultId?: string;
+    items: { db: Db; ownerId: string };
+    limit?: number;
+    budgetMs?: number;
+  },
+): Promise<BatchResult> {
+  const model = provider.embeddingModel;
+  if (!model) throw new Error("This provider makes no embeddings.");
+  if (!(await claimJob(db, model))) return "busy";
+  const deadline = Date.now() + budgetMs;
+
+  const touch = (values: Partial<typeof embeddingJob.$inferInsert> = {}) =>
+    db
+      .update(embeddingJob)
+      .set({ ...values, heartbeatAt: sql`now()` })
+      .where(eq(embeddingJob.id, 1));
+  const beat = setInterval(() => void touch().catch(() => {}), HEARTBEAT_MS);
+  beat.unref?.();
+
+  try {
+    const targets = await embeddingTargets(db, defaultId);
+    const passages = await embedPassages(db, provider, targets, {
+      limit,
+      deadline,
+      onProgress: async ({ done, total }) => {
+        await touch({ done, total });
+      },
+    });
+    let finished = passages.done >= passages.total;
+    // The owner's own writing, once the Bible is done, in what is left of the step.
+    if (finished) {
+      const writing = await embedPendingItems(items.db, provider, {
+        ownerId: items.ownerId,
+        limit: limit - passages.embedded,
+        deadline,
+      });
+      finished = writing.waiting === 0;
+    }
+    // "pending": between steps, free for the next one.
+    await touch(finished ? { status: "done", finishedAt: new Date() } : { status: "pending" });
+    return finished ? "done" : "more";
+  } catch (error) {
+    const message = jobFailureMessage(error);
     await touch({ status: "failed", message, finishedAt: new Date() }).catch(() => {});
     return "failed";
   } finally {
@@ -119,13 +193,26 @@ export type EmbeddingStatus = {
   embedded: number;
   total: number;
   message: string | null;
+  // The owner's notes and reflections still to embed, when asked for (`items`).
+  writing?: number;
 };
 
 // What the Settings page shows.
 export async function getEmbeddingStatus(
   db: Db,
   provider: AiProvider,
-  { defaultId, now = new Date() }: { defaultId?: string; now?: Date } = {},
+  { defaultId, now = new Date(), items }: { defaultId?: string; now?: Date; items?: { db: Db; ownerId: string } } = {},
+): Promise<EmbeddingStatus> {
+  const status = await bibleStatus(db, provider, { defaultId, now });
+  if (!items || !provider.embeddingModel || status.state === "off") return status;
+  const { pending } = await findPendingItems(items.db, provider.embeddingModel, { ownerId: items.ownerId });
+  return { ...status, writing: pending.length };
+}
+
+async function bibleStatus(
+  db: Db,
+  provider: AiProvider,
+  { defaultId, now }: { defaultId?: string; now: Date },
 ): Promise<EmbeddingStatus> {
   const model = provider.embeddingModel;
   if (!model) return { state: "off", embedded: 0, total: 0, message: null };
