@@ -205,7 +205,7 @@ docker rm -f selah-authz
 ## Hosted mode
 
 `SELAH_HOSTED=1` is for a server that must never hold the migrating login (Vercel with Supabase).
-It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER=none`, `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full` (with [`SELAH_DATABASE_CA`](#verified-tls-to-the-database), if set, valid); uses a pool of two whose connections close after 20 seconds idle ([on Vercel](#idle-connections-on-vercel), 5); closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
+It refuses to start unless `SELAH_SECRET` is set, `SELAH_URL` is `https://`, `AI_PROVIDER` is one of `none`, `claude`, `voyage` or `claude+voyage` ([Ask and meaning search](pilot.md#ask-and-meaning-search)), `DATABASE_URL` is absent and `SELAH_APP_DATABASE_URL` ends in `?sslmode=verify-full` (with [`SELAH_DATABASE_CA`](#verified-tls-to-the-database), if set, valid); uses a pool of two whose connections close after 20 seconds idle ([on Vercel](#idle-connections-on-vercel), 5); closes setup; turns off password and emailed-link sign-in and local sessions, so that [social sign-in](social-sign-in.md), where it is set up, is the only way in; and reduces `/api/health` to whether it works.
 Run migrations from an operator's machine, with `SELAH_HOSTED=1` so that they leave `selah_app`'s password to the operator.
 
 ### Idle connections on Vercel

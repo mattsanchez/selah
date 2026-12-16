@@ -103,12 +103,38 @@ export function socialSignIn(env: Env = process.env): SocialSignIn | undefined {
   };
 }
 
+// What a hosted install may set AI_PROVIDER to. It must say, so AI is never on
+// by accident: "none" keeps it off whatever keys are saved; the others turn on
+// Ask (claude), meaning search (voyage) or both, each once the owner has saved
+// the provider's key in Settings. Never "stub", whose answers are made up.
+export const HOSTED_AI_PROVIDERS = ["none", "claude", "voyage", "claude+voyage"] as const;
+
+// Where the providers are reached instead of their real APIs: for the hosted
+// tests' stand-ins (scripts/e2e-hosted.ts) and never set on a real install,
+// which `pnpm pilot check` fails. Read by getAiProvider().
+export const AI_TEST_ORIGINS = ["SELAH_TEST_ANTHROPIC_ORIGIN", "SELAH_TEST_VOYAGE_ORIGIN"] as const;
+
+function isHttpsOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && url.origin === value.replace(/\/$/, "");
+  } catch {
+    return false;
+  }
+}
+
 // What keeps this environment from being served hosted.
 export function hostedProblems(env: Env = process.env): string[] {
   const problems: string[] = [];
   if (!env.SELAH_SECRET?.trim()) problems.push("SELAH_SECRET must be set");
   if (!env.SELAH_URL?.trim().startsWith("https://")) problems.push("SELAH_URL must be the site's https:// address");
-  if (env.AI_PROVIDER?.trim().toLowerCase() !== "none") problems.push("AI_PROVIDER must be none");
+  if (!(HOSTED_AI_PROVIDERS as readonly string[]).includes(env.AI_PROVIDER?.trim().toLowerCase() ?? "")) {
+    problems.push(`AI_PROVIDER must be one of ${HOSTED_AI_PROVIDERS.join(", ")}`);
+  }
+  for (const name of AI_TEST_ORIGINS) {
+    const value = env[name]?.trim();
+    if (value && !isHttpsOrigin(value)) problems.push(`${name} must be an https:// address and nothing more, or not set`);
+  }
   if (env.DATABASE_URL?.trim()) problems.push("DATABASE_URL, the migrating role's login, must not be set");
   problems.push(...socialProblems(env));
   const url = env.SELAH_APP_DATABASE_URL?.trim();

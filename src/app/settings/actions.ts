@@ -9,7 +9,8 @@ import { failureMessage } from "@/lib/ask/ask";
 import { clearAnswers } from "@/lib/ask/store";
 import { requireInstallOwner } from "@/lib/auth/owner";
 import { listTranslations } from "@/lib/bible/passage";
-import { runEmbeddingJob } from "@/lib/embeddings/job";
+import { getEmbeddingStatus, runEmbeddingBatch, runEmbeddingJob, type BatchResult, type EmbeddingStatus } from "@/lib/embeddings/job";
+import { hosted } from "@/lib/env";
 import { parseDailyCap, validateSite, type Errors, type SiteField } from "@/lib/settings/validate";
 import { getSite, getSiteSettings, updateSite } from "@/lib/site";
 
@@ -82,8 +83,12 @@ export async function saveSettingsAction(
 // "Start" or "Continue" in the settings' meaning search section. The run goes
 // on in this server after the answer; the page follows it in `embedding_job`.
 // Answers once the run has its row, so the page comes back showing it.
+//
+// Not on a hosted install, where nothing may run after the answer: there the
+// page takes one bounded step at a time (embedNextBatchAction).
 export async function startEmbeddingAction(): Promise<void> {
   const owner = await requireInstallOwner("/settings");
+  if (hosted()) return;
   const provider = await loadAiProvider();
   if (!provider.embeddingModel) return;
   const site = await getSite();
@@ -97,6 +102,25 @@ export async function startEmbeddingAction(): Promise<void> {
       .finally(resolve);
   });
   revalidatePath("/settings");
+}
+
+export type EmbeddingStep = { result: BatchResult | "off"; status: EmbeddingStatus };
+
+// One step of embedding on a hosted install, inside this request: the Bible's
+// windows still without a vector, then the owner's own writing, a bounded
+// number at a time (runEmbeddingBatch()). Only when the owner asks: the page
+// calls it again while there is more and the owner has not stopped it. A step
+// another one is already taking answers "busy" and calls no provider.
+export async function embedNextBatchAction(): Promise<EmbeddingStep> {
+  const owner = await requireInstallOwner("/settings");
+  const provider = await loadAiProvider();
+  const site = await getSite();
+  const items = { db: ownerDb(owner), ownerId: owner.id };
+  const result = provider.embeddingModel
+    ? await runEmbeddingBatch(jobDb(owner), provider, { defaultId: site?.defaultTranslationId, items })
+    : "off";
+  const status = await getEmbeddingStatus(jobDb(owner), provider, { defaultId: site?.defaultTranslationId, items });
+  return { result, status };
 }
 
 export type AskCapState = { error?: string; saved?: boolean };

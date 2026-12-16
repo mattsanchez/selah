@@ -77,6 +77,41 @@ describe("Claude and Voyage together", () => {
     expect(getAiProvider({ AI_PROVIDER: "claude" }, keys).embeddingModel).toBeNull();
   });
 
+  it("lets claude+voyage turn on whichever has its key", () => {
+    expect(resolveAiProviderName({ AI_PROVIDER: "claude+voyage" }, keys)).toBe("claude+voyage");
+    expect(resolveAiProviderName({ AI_PROVIDER: "claude+voyage" }, { anthropic: "sk" })).toBe("claude");
+    expect(resolveAiProviderName({ AI_PROVIDER: "claude+voyage" }, { voyage: "pa" })).toBe("voyage");
+    expect(resolveAiProviderName({ AI_PROVIDER: "claude+voyage" }, {})).toBe("none");
+  });
+
+  it("reaches a test's stand-in only when one is named", async () => {
+    const calls: string[] = [];
+    const answer = (url: string) => {
+      calls.push(url);
+      return new Response("{}", { status: 401 });
+    };
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (url: string) => answer(String(url))) as typeof fetch;
+    try {
+      const env = {
+        AI_PROVIDER: "claude+voyage",
+        SELAH_TEST_ANTHROPIC_ORIGIN: "https://stand-in.test:4443",
+        SELAH_TEST_VOYAGE_ORIGIN: "https://stand-in.test:4444/",
+      };
+      const provider = getAiProvider(env, keys);
+      await expect(provider.embed(["x"], { inputType: "query" })).rejects.toThrow();
+      await expect(provider.complete({ messages: [{ role: "user", content: "x" }] })).rejects.toThrow();
+      await expect(getAiProvider({ AI_PROVIDER: "voyage" }, keys).embed(["x"])).rejects.toThrow();
+    } finally {
+      globalThis.fetch = original;
+    }
+    expect(calls).toEqual([
+      "https://stand-in.test:4444/v1/embeddings",
+      "https://stand-in.test:4443/v1/messages",
+      "https://api.voyageai.com/v1/embeddings",
+    ]);
+  });
+
   it("never holds a key where it could be serialized", () => {
     expect(JSON.stringify(getAiProvider({}, keys))).not.toContain("test");
   });

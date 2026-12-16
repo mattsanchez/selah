@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
@@ -8,8 +8,12 @@ import { exportJWK, generateKeyPair } from "jose";
 import postgres from "postgres";
 
 import { createDb } from "../src/db/client";
+import { createStubProvider } from "../src/lib/ai/stub";
 import { runMigrations } from "../src/db/migrate";
 import {
+  AI_CALLS,
+  AI_KEYS,
+  AI_URL,
   APP_URL,
   DB,
   DIRECTORY,
@@ -33,8 +37,10 @@ import { seedPilot } from "./pilot-checks";
 // - Supabase's own Auth server (GoTrue), its signing keys, hook and redirect
 //   allowlist set as they are to be on a real project
 //
-// Only the social provider is made up: a GitHub that signs in whoever the test
-// says it is. No account, key or network service outside this machine is used.
+// Only the social provider and the AI providers are made up: a GitHub that
+// signs in whoever the test says it is, and an Anthropic and a Voyage AI that
+// answer as the stub provider does. No account, key or network service outside
+// this machine is used.
 
 const POSTGRES_IMAGE = "pgvector/pgvector:pg17";
 const GOTRUE_IMAGE = "supabase/gotrue:v2.199.0";
@@ -224,6 +230,67 @@ function startGitHub() {
     .listen(PORTS.github, "0.0.0.0");
 }
 
+// --- Anthropic and Voyage AI, as the app reaches them ---
+
+// What each request held, for the tests to check: which provider, whether the
+// key was the one saved in Settings, and the texts it was given.
+type AiCall = { provider: "anthropic" | "voyage"; keyOk: boolean; texts: string[] };
+
+// Answers as Anthropic's Messages API and Voyage AI's embeddings API do, over
+// HTTPS with the harness's own authority: the stub's canned answers, streamed
+// as server-sent events, and the stub's vectors. A wrong key is refused as
+// the real ones refuse it. A question with "stand-in refuses" in it is refused
+// as a bad request, for what the app does when a call fails.
+function startAiProviders() {
+  const stub = createStubProvider();
+  const tls = { key: readFileSync(file("server.key")), cert: readFileSync(file("server.crt")) };
+  https
+    .createServer(tls, (request, response) => {
+      let raw = "";
+      request.on("data", (chunk) => (raw += chunk));
+      request.on("end", () => {
+        void (async () => {
+          const body = JSON.parse(raw || "{}");
+          const json = (data: unknown, status = 200) => {
+            response.writeHead(status, { "content-type": "application/json" });
+            response.end(JSON.stringify(data));
+          };
+          if (request.url === "/v1/embeddings") {
+            const keyOk = request.headers.authorization === `Bearer ${AI_KEYS.voyage}`;
+            appendFileSync(AI_CALLS, JSON.stringify({ provider: "voyage", keyOk, texts: body.input } satisfies AiCall) + "\n");
+            if (!keyOk) return json({ detail: "Provided API key is invalid." }, 401);
+            const vectors = await stub.embed(body.input);
+            return json({ object: "list", data: vectors.map((embedding, index) => ({ object: "embedding", embedding, index })) });
+          }
+          if (request.url === "/v1/messages") {
+            const keyOk = request.headers["x-api-key"] === AI_KEYS.anthropic;
+            const texts = [body.system ?? "", ...body.messages.map((message: { content: string }) => message.content)];
+            appendFileSync(AI_CALLS, JSON.stringify({ provider: "anthropic", keyOk, texts } satisfies AiCall) + "\n");
+            if (!keyOk) return json({ type: "error", error: { type: "authentication_error" } }, 401);
+            if (texts.some((text) => text.includes("stand-in refuses"))) {
+              return json({ type: "error", error: { type: "invalid_request_error" } }, 400);
+            }
+            const { text } = await stub.complete({ system: body.system, messages: body.messages });
+            response.writeHead(200, { "content-type": "text/event-stream" });
+            const event = (data: unknown) => response.write(`event: ${(data as { type: string }).type}\ndata: ${JSON.stringify(data)}\n\n`);
+            event({ type: "message_start", message: { model: body.model } });
+            for (let at = 0; at < text.length; at += 40) {
+              event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: text.slice(at, at + 40) } });
+            }
+            event({ type: "message_delta", delta: { stop_reason: "end_turn" } });
+            event({ type: "message_stop" });
+            return response.end();
+          }
+          json({ error: "not found" }, 404);
+        })().catch(() => {
+          if (!response.headersSent) response.writeHead(500);
+          response.end();
+        });
+      });
+    })
+    .listen(PORTS.ai, "127.0.0.1");
+}
+
 // --- HTTPS in front of the app and of Supabase Auth ---
 
 function startFront(port: number, target: number, rewrite: (path: string, key: string | undefined) => string | undefined) {
@@ -271,6 +338,7 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal
 
 try {
   startGitHub();
+  startAiProviders();
   await startDatabase();
   await startAuth();
   startFront(PORTS.app, PORTS.next, (to) => to);
@@ -293,7 +361,11 @@ try {
       SELAH_HOSTED: "1",
       SELAH_SECRET: HOSTED_SECRET,
       SELAH_URL: APP_URL,
-      AI_PROVIDER: "none",
+      // Both allowed, as on the pilot: each is on once its key is saved in
+      // Settings, and until then there is no AI at all.
+      AI_PROVIDER: "claude+voyage",
+      SELAH_TEST_ANTHROPIC_ORIGIN: AI_URL,
+      SELAH_TEST_VOYAGE_ORIGIN: AI_URL,
       SELAH_APP_DATABASE_URL: DB.app,
       SELAH_SUPABASE_URL: AUTH_URL,
       SELAH_SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE_KEY,

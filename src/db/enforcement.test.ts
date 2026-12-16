@@ -5,7 +5,8 @@ import { appUrl, ensureAppLogin } from "../../scripts/app-login";
 import { createStubProvider } from "@/lib/ai/stub";
 import { clearAnswers, countAnswers, findAnswer, questionsUsed, releaseQuestion, reserveQuestion, saveAnswer, askKey } from "@/lib/ask/store";
 import { embedPendingItems } from "@/lib/embeddings/items";
-import { getEmbeddingStatus, runEmbeddingJob } from "@/lib/embeddings/job";
+import { EmbeddingError } from "@/lib/ai/voyage";
+import { claimJob, getEmbeddingStatus, runEmbeddingBatch, runEmbeddingJob } from "@/lib/embeddings/job";
 import { getFirstBootStatus } from "@/lib/first-boot/store";
 import { listPublicItems, findByKey, findReachable } from "@/lib/items/public";
 import * as q from "@/lib/items/queries";
@@ -17,7 +18,7 @@ import { updateSite } from "@/lib/site";
 
 import { VERCEL_IDLE_TIMEOUT } from "./idle-release";
 import { assertSafeRole } from "./role-safety";
-import { item, itemEmbedding, site, user, verificationToken } from "./schema";
+import { embeddingJob, item, itemEmbedding, passageEmbedding, site, user, verificationToken } from "./schema";
 import { seedUsers, USERS } from "./testing/matrix";
 import {
   ADMIN_URL,
@@ -451,6 +452,63 @@ describe.skipIf(!ADMIN_URL)("the served app as selah_app", { timeout: SLOW }, ()
       const found = await searchItems(owner(), A, { text: "steadfast", meaning: true }, { limit: 5, provider });
       expect(found.items.map((each) => each.id)).toEqual([mine]);
       await q.deleteItem(viewerDb(app.db, { kind: "user", userId: B }), { ownerId: B, id: theirs });
+    });
+
+    it("embeds in bounded steps a hosted owner asks for, one at a time, resuming where the last stopped", async () => {
+      const fresh = await migrated("steps");
+      const freshAdmin = asAdmin(fresh);
+      await seedUsers(freshAdmin.sql);
+      // A chapter of twenty verses: nine windows (src/lib/embeddings/windows.ts).
+      for (let v = 1; v <= 20; v++) {
+        await freshAdmin.sql`insert into verse (translation_id, verse_id, text)
+          values ('bsb', ${43004000 + v}, ${`living water verse ${v}`}) on conflict do nothing`;
+      }
+      const freshApp = asApp(fresh);
+      const job = serviceDb(freshApp.db, { service: "job", ownerId: A });
+      const mine = viewerDb(freshApp.db, { kind: "user", userId: A });
+      const items = { db: mine, ownerId: A };
+      await q.createItem(mine, { ownerId: A, kind: "note", markdown: "still waters", passages: [{ start: 43004001, end: 43004001 }] });
+      const stub = createStubProvider();
+      const embed = vi.fn(stub.embed);
+      const provider = { ...stub, embed };
+      const stored = () => freshAdmin.db.$count(passageEmbedding);
+      const step = (over = provider) => runEmbeddingBatch(job, over, { items, limit: 4 });
+
+      // Another step holds the job: this one sends nothing.
+      expect(await claimJob(job, provider.embeddingModel!)).toBe(true);
+      expect(await step()).toBe("busy");
+      expect(embed).not.toHaveBeenCalled();
+      await freshAdmin.db.update(embeddingJob).set({ status: "pending" });
+
+      expect(await step()).toBe("more");
+      const first = await stored();
+      expect(first).toBe(4);
+      expect(embed.mock.calls.flatMap(([texts]) => texts)).toHaveLength(4);
+      expect((await getEmbeddingStatus(job, provider, { items })).writing).toBe(1);
+
+      // A provider that fails records why, keeps what was stored, and the next step resumes.
+      const failing = { ...provider, embed: vi.fn(async () => Promise.reject(new EmbeddingError("rate-limit", "429"))) };
+      expect(await step(failing)).toBe("failed");
+      expect(await stored()).toBe(first);
+      const failed = await getEmbeddingStatus(job, provider, { items });
+      expect(failed.state).toBe("failed");
+      expect(failed.message).toMatch(/rate limit.*continuing picks up from there/);
+
+      embed.mockClear();
+      expect(await step()).toBe("more");
+      expect(await step()).toBe("done");
+      // Ten windows (seedUsers() has a verse of its own), each once, then
+      // the owner's note in what was left of the last step.
+      expect(embed.mock.calls.map(([texts]) => texts.length)).toEqual([4, 2, 1]);
+      expect(await stored()).toBe(10);
+      expect(await freshAdmin.db.$count(itemEmbedding)).toBe(1);
+      const done = await getEmbeddingStatus(job, provider, { items });
+      expect([done.state, done.writing, done.embedded, done.total]).toEqual(["done", 0, 10, 10]);
+
+      // Nothing is left, so a step costs nothing.
+      embed.mockClear();
+      expect(await step()).toBe("done");
+      expect(embed).not.toHaveBeenCalled();
     });
 
     it("opens an unlisted item by its link and lists it nowhere; a private one is its owner's alone", async () => {

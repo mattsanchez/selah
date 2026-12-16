@@ -54,16 +54,33 @@ export async function countEmbedded(
 
 export type EmbedProgress = { done: number; total: number };
 
+export type EmbedPassagesOptions = {
+  batchSize?: number;
+  onProgress?: (progress: EmbedProgress) => Promise<void> | void;
+  // At most this many windows this time; the rest wait for the next call.
+  limit?: number;
+  // No new request once this time (epoch milliseconds) is near, and none
+  // that would retry past it: for a request on Vercel, which has a time limit.
+  deadline?: number;
+};
+
+// How long before a deadline no new request is begun.
+const DEADLINE_MARGIN_MS = 3_000;
+
+export const pastDeadline = (deadline: number | undefined) =>
+  deadline !== undefined && Date.now() >= deadline - DEADLINE_MARGIN_MS;
+
 // Embeds every window of these translations that has no vector of this model,
 // or whose text has changed, and removes vectors of windows that no longer
 // exist. Each batch is saved as it comes back, so running this again carries
-// on where it stopped. Rejects when the provider fails; what was saved stays.
+// on where it stopped: what is stored is the cursor. Rejects when the
+// provider fails; what was saved stays.
 export async function embedPassages(
   db: Db,
   provider: AiProvider,
   translationIds: readonly string[],
-  { batchSize = 64, onProgress }: { batchSize?: number; onProgress?: (progress: EmbedProgress) => Promise<void> | void } = {},
-): Promise<EmbedProgress> {
+  { batchSize = 64, onProgress, limit = Infinity, deadline }: EmbedPassagesOptions = {},
+): Promise<EmbedProgress & { embedded: number }> {
   const model = provider.embeddingModel;
   if (!model) throw new Error("This provider makes no embeddings.");
 
@@ -104,12 +121,14 @@ export async function embedPassages(
 
   const total = done + plan.reduce((sum, { pending }) => sum + pending.length, 0);
   await onProgress?.({ done, total });
+  let embedded = 0;
   for (const { translationId, pending } of plan) {
     for (let at = 0; at < pending.length; at += batchSize) {
-      const batch = pending.slice(at, at + batchSize);
+      if (embedded >= limit || pastDeadline(deadline)) return { done, total, embedded };
+      const batch = pending.slice(at, at + Math.min(batchSize, limit - embedded));
       const vectors = await provider.embed(
         batch.map((window) => window.text),
-        { inputType: "document" },
+        { inputType: "document", deadline },
       );
       await db
         .insert(passageEmbedding)
@@ -133,10 +152,11 @@ export async function embedPassages(
           set: { textHash: sql`excluded.text_hash`, embedding: sql`excluded.embedding` },
         });
       done += batch.length;
+      embedded += batch.length;
       await onProgress?.({ done, total });
     }
   }
-  return { done, total };
+  return { done, total, embedded };
 }
 
 // Which of these translations have vectors of this model, in the order given.

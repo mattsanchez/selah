@@ -10,7 +10,7 @@ import { EMBEDDING_DIMENSIONS, type AiProvider, type EmbedOptions } from "./type
 // `pnpm embed:bible` then embeds everything again, at the cost in the README.
 export const VOYAGE_EMBEDDING_MODEL = "voyage-4";
 
-const ENDPOINT = "https://api.voyageai.com/v1/embeddings";
+const ORIGIN = "https://api.voyageai.com";
 
 // Voyage allows 1,000 texts and 320,000 tokens a request for this model. These
 // stay far below, so a request is one small unit of progress and an account
@@ -29,6 +29,8 @@ const QUERY = { attempts: 2, timeoutMs: 5_000 };
 const DOCUMENT = { attempts: 7, timeoutMs: 60_000 };
 
 const BACKOFF_MS = 2_000;
+// The least time worth giving a request when the caller has a deadline.
+const MIN_ATTEMPT_MS = 1_000;
 const MAX_BACKOFF_MS = 60_000;
 
 // The gap between requests. It widens on every 429 and narrows again as
@@ -87,6 +89,8 @@ function parseEmbeddings(body: unknown, count: number): number[][] {
 
 type VoyageOptions = {
   apiKey: string;
+  // Voyage AI's API unless a test names its stand-in (AI_TEST_ORIGINS in src/lib/env.ts).
+  origin?: string;
   fetch?: typeof globalThis.fetch;
   sleep?: (ms: number) => Promise<void>;
 };
@@ -96,9 +100,11 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 // Never logs or returns the key, and an error never quotes a request.
 export function createVoyageProvider({
   apiKey,
+  origin = ORIGIN,
   fetch: send = globalThis.fetch,
   sleep = wait,
 }: VoyageOptions): AiProvider {
+  const endpoint = `${origin.replace(/\/$/, "")}/v1/embeddings`;
   let gap = MIN_GAP_MS;
   let lastRequest = 0;
 
@@ -108,15 +114,23 @@ export function createVoyageProvider({
     lastRequest = Date.now();
   }
 
-  async function request(input: string[], inputType: EmbedOptions["inputType"]): Promise<number[][]> {
+  async function request(input: string[], { inputType, deadline }: EmbedOptions): Promise<number[][]> {
     const { attempts, timeoutMs } = inputType === "query" ? QUERY : DOCUMENT;
+    // How long is left before the caller's deadline, if it has one.
+    const left = () => (deadline === undefined ? Infinity : deadline - Date.now());
     let failure: EmbeddingError | undefined;
     for (let attempt = 0; attempt < attempts; attempt++) {
-      if (attempt > 0) await sleep(Math.min(BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS));
+      if (attempt > 0) {
+        const backoff = Math.min(BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS);
+        // Another try would end after the deadline: give up now, with the last reason.
+        if (backoff + MIN_ATTEMPT_MS > left()) break;
+        await sleep(backoff);
+      }
+      if (left() < MIN_ATTEMPT_MS) break;
       await pace();
       let response: Response;
       try {
-        response = await send(ENDPOINT, {
+        response = await send(endpoint, {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -125,7 +139,7 @@ export function createVoyageProvider({
             input_type: inputType ?? "document",
             output_dimension: EMBEDDING_DIMENSIONS,
           }),
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: AbortSignal.timeout(Math.min(timeoutMs, Math.max(MIN_ATTEMPT_MS, left()))),
         });
       } catch (cause) {
         failure = new EmbeddingError("unavailable", "Voyage AI could not be reached.", { cause });
@@ -140,9 +154,13 @@ export function createVoyageProvider({
       }
       if (response.status === 429) {
         gap = Math.min(MAX_GAP_MS, gap * 2);
-        const after = retryAfterMs(response);
-        if (after) await sleep(Math.min(after, MAX_BACKOFF_MS));
         failure = new EmbeddingError("rate-limit", "Voyage AI's rate limit was reached.");
+        const after = retryAfterMs(response);
+        if (after) {
+          // Not waited out past the caller's deadline.
+          if (after + MIN_ATTEMPT_MS > left()) break;
+          await sleep(Math.min(after, MAX_BACKOFF_MS));
+        }
         continue;
       }
       if (response.status >= 500) {
@@ -151,7 +169,7 @@ export function createVoyageProvider({
       }
       throw new EmbeddingError("request", `Voyage AI refused the request (${response.status}).`);
     }
-    throw failure!;
+    throw failure ?? new EmbeddingError("unavailable", "There was no time left to reach Voyage AI.");
   }
 
   return {
@@ -166,9 +184,9 @@ export function createVoyageProvider({
     async *stream() {
       throw new AiDisabledError();
     },
-    async embed(texts, { inputType } = {}) {
+    async embed(texts, options = {}) {
       const vectors: number[][] = [];
-      for (const batch of batchTexts(texts)) vectors.push(...(await request(batch, inputType)));
+      for (const batch of batchTexts(texts)) vectors.push(...(await request(batch, options)));
       return vectors;
     },
   };

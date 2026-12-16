@@ -167,7 +167,7 @@ The owner's own writing is not relicensed: only the quoted note is under CC BY-S
 
 ## Who may ask
 
-The owner alone: `askAccess()` in `src/app/api/ask/access.ts` starts every Ask route. Signed out is a 401. An install that cannot answer is a 404.
+The install's owner alone: `askAccess()` in `src/app/api/ask/access.ts` starts every Ask route, and `askProviderFor()` in `src/lib/ai/access.ts` decides, for the routes and for the pages that offer Ask. Signed out is a 401. Another account on a hosted install, and an install that cannot answer, are a 404, and neither reaches the provider or the daily count.
 
 ## Stub
 

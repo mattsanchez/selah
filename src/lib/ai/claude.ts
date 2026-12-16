@@ -9,7 +9,7 @@ import type { AiCompletionRequest, AiProvider } from "./types";
 export const CLAUDE_ANSWER_MODEL = "claude-sonnet-5-5";
 export const CLAUDE_SMALL_MODEL = "claude-haiku-5-5";
 
-const ENDPOINT = "https://api.anthropic.com/v1/messages";
+const ORIGIN = "https://api.anthropic.com";
 const API_VERSION = "2026-10-21";
 
 const ANSWER_MAX_TOKENS = 8_000;
@@ -115,6 +115,8 @@ export async function* readEvents(
 
 type ClaudeOptions = {
   apiKey: string;
+  // Anthropic's API unless a test names its stand-in (AI_TEST_ORIGINS in src/lib/env.ts).
+  origin?: string;
   fetch?: typeof globalThis.fetch;
   sleep?: (ms: number) => Promise<void>;
   timeoutMs?: number;
@@ -125,17 +127,19 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 // Never logs or returns the key.
 export function createClaudeProvider({
   apiKey,
+  origin = ORIGIN,
   fetch: send = globalThis.fetch,
   sleep = wait,
   timeoutMs = TIMEOUT_MS,
 }: ClaudeOptions): AiProvider {
+  const endpoint = `${origin.replace(/\/$/, "")}/v1/messages`;
   // Until the answer starts; from there readEvents() watches each next byte,
   // since a long answer may rightly take minutes.
   const open = async (request: AiCompletionRequest, small: boolean) => {
     const opening = new AbortController();
     const timer = setTimeout(() => opening.abort(), timeoutMs);
     try {
-      return await send(ENDPOINT, {
+      return await send(endpoint, {
         method: "POST",
         headers: {
           "x-api-key": apiKey,

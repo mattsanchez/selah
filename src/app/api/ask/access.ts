@@ -1,5 +1,5 @@
 import { publicDb } from "@/db/app";
-import { loadAiProvider } from "@/lib/ai/load";
+import { askProviderFor } from "@/lib/ai/access";
 import type { AiProvider } from "@/lib/ai/types";
 import { getOwner, type Owner } from "@/lib/auth/owner";
 import { listTranslations, type Translation } from "@/lib/bible/passage";
@@ -11,15 +11,17 @@ import { findTranslation } from "@/lib/items/cards";
 import { translationParam } from "@/lib/reader-url";
 import { getDefaultTranslationId } from "@/lib/site";
 
-// Ask is the owner's alone: a question spends the owner's key, and the site's
-// public pages are for visitors. Every Ask route starts here, so that holds
+// Ask is the install owner's alone: a question spends the owner's key, the
+// site's public pages are for visitors, and a hosted install's other accounts
+// are not the owner. Every Ask route starts here, so that holds
 // on every call, whatever a page shows. With no provider that can answer
 // there is no Ask, and a call says so without saying why.
 export async function askAccess(): Promise<{ owner: Owner; provider: AiProvider; model: string } | Response> {
   const owner = await getOwner();
   if (!owner) return privateJson({ error: "Sign in to use Ask." }, { status: 401 });
-  const provider = await loadAiProvider();
-  if (!provider.answerModel) return privateJson({ error: "Ask is off on this install." }, { status: 404 });
+  // Another account on a hosted install is told the same as on one without Ask.
+  const provider = await askProviderFor(owner);
+  if (!provider?.answerModel) return privateJson({ error: "Ask is off on this install." }, { status: 404 });
   return { owner, provider, model: provider.answerModel };
 }
 

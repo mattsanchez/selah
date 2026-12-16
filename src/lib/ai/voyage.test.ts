@@ -55,6 +55,27 @@ describe("the Voyage provider", () => {
     });
   });
 
+  it("gives up rather than retry past a caller's deadline", async () => {
+    const { provider, fetch, sleep } = setup(() => new Response("busy", { status: 503 }));
+    // A document is tried seven times over minutes; with ten seconds left, it is not.
+    const tried = provider.embed(["one"], { inputType: "document", deadline: Date.now() + 10_000 });
+    await expect(tried).rejects.toMatchObject({ failure: "unavailable" });
+    expect(fetch.mock.calls.length).toBeLessThan(7);
+    for (const [ms] of sleep.mock.calls as unknown as [number][]) expect(ms).toBeLessThan(10_000);
+
+    const late = setup(answer);
+    await expect(late.provider.embed(["one"], { deadline: Date.now() })).rejects.toBeInstanceOf(EmbeddingError);
+    expect(late.fetch).not.toHaveBeenCalled();
+  });
+
+  it("does not wait out a rate limit that ends after the deadline", async () => {
+    const { provider, fetch } = setup(
+      () => new Response("slow down", { status: 429, headers: { "retry-after": "30" } }),
+    );
+    await expect(provider.embed(["one"], { deadline: Date.now() + 10_000 })).rejects.toMatchObject({ failure: "rate-limit" });
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("says what a search is for, and what the model is", async () => {
     const { provider, fetch } = setup(answer);
     await provider.embed(["peace"], { inputType: "query" });

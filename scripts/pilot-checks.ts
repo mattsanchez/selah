@@ -10,7 +10,7 @@ import { bibleFixtureStep } from "../src/db/seed/bible";
 import { acceptInvite, loginDb, viewerDb, type ResolvedUserId } from "../src/db/viewer";
 import { DEFAULT_TRANSLATION_ID } from "../src/lib/bible/import/sources";
 import { databaseTls } from "../src/lib/database-tls";
-import { hostedProblems, socialSignIn, type SignInProvider } from "../src/lib/env";
+import { AI_TEST_ORIGINS, hostedProblems, socialSignIn, type SignInProvider } from "../src/lib/env";
 import { inviteCodeHash } from "../src/lib/identity/invite-code";
 import { ACCEPTED_ALGORITHMS, type VerifiedIdentity } from "../src/lib/identity/verify";
 import { findReachable, listPublicItems, publicTag, publicTags } from "../src/lib/items/public";
@@ -78,6 +78,10 @@ export function checkEnvironment(env: Record<string, string | undefined>): Resul
   // says what is wrong only once one of these is set.
   if (RUNTIME_VARIABLES.every((name) => !env[name]?.trim())) {
     problems.push(`${RUNTIME_VARIABLES.join(", ")} must be set`);
+  }
+  // The hosted tests' stand-ins for the AI providers are never a real install's.
+  for (const name of AI_TEST_ORIGINS) {
+    if (env[name]?.trim()) problems.push(`${name} must not be set: it sends the AI providers' keys elsewhere`);
   }
   for (const problem of problems) add("fail", "runtime environment", problem);
   if (problems.length === 0 && !socialSignIn(env)) add("fail", "runtime environment", "social sign-in is not set up");

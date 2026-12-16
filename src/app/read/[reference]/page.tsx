@@ -11,7 +11,7 @@ import { TranslationPicker } from "@/components/reader/translation-picker";
 import { StudyPanel, type PanelFootnotes } from "@/components/study/study-panel";
 import { VerseSelect } from "@/components/study/verse-select";
 import { ownerDb, publicDb } from "@/db/app";
-import { loadAiProvider } from "@/lib/ai/load";
+import { askProviderFor } from "@/lib/ai/access";
 import { getOwner } from "@/lib/auth/owner";
 import { layoutParallel, layoutPassage } from "@/lib/bible/layout";
 import { getPassages, listTranslations } from "@/lib/bible/passage";
@@ -83,7 +83,7 @@ export default async function PassagePage({ params, searchParams }: Props) {
   const add = owner !== null && selection.length > 0 && first(query.add) === "1";
   // Ask spends the owner's key, so it is the owner's alone (the API checks
   // again), and it needs a provider that can answer.
-  const canAsk = owner !== null && (await loadAiProvider()).answerModel !== null;
+  const canAsk = owner !== null && (await askProviderFor(owner)) !== null;
   const ask = canAsk && first(query.ask) === "1";
   if (typed !== referenceSlug(ranges)) {
     redirect(readerPath(ranges, canonicalT, { v: selection, add, full, ask }));

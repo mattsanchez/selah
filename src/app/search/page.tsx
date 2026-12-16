@@ -6,7 +6,7 @@ import { ReaderShell } from "@/components/reader/reader-shell";
 import { SearchFilters } from "@/components/search/search-filters";
 import { SearchResults } from "@/components/search/search-results";
 import { publicDb } from "@/db/app";
-import { loadAiProvider } from "@/lib/ai/load";
+import { searchProvider } from "@/lib/ai/access";
 import { listTranslations } from "@/lib/bible/passage";
 import { formatReference } from "@/lib/bible/reference";
 import { MAX_QUERY_LENGTH, searchVerses } from "@/lib/bible/search";
@@ -51,7 +51,8 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
 // Where the one box submits. A reference goes straight to the reader;
 // anything else searches the local translations, narrowed by the `t`, `in`
 // and `page` parameters, by keyword and, where the install has embeddings, by
-// meaning. See src/lib/search-url.ts for the URLs.
+// meaning (for a hosted install's signed-in people only: searchProvider()).
+// See src/lib/search-url.ts for the URLs.
 export default async function SearchPage({ searchParams }: Props) {
   const params = await searchParams;
   const q = typed(params.q);
@@ -73,8 +74,9 @@ export default async function SearchPage({ searchParams }: Props) {
   const scope = parseScope(first(params.in));
   const page = parsePage(first(params.page));
 
-  const provider = await loadAiProvider();
-  const meaning = (await embeddedTranslations(db, provider.embeddingModel, selected)).length > 0;
+  // Undefined for a visitor to a hosted install: keyword search alone.
+  const provider = await searchProvider();
+  const meaning = (await embeddedTranslations(db, provider?.embeddingModel ?? null, selected)).length > 0;
   const mode = parseSearchMode(first(params.mode), meaning);
   const modeParam = searchModeParam(mode, meaning);
 
