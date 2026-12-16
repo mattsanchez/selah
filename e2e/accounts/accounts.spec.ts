@@ -495,7 +495,9 @@ test("the browser's back/forward cache does not bring back another account's pag
   }
 });
 
-test("Ask's conversation is the account's, and gone when it changes", async ({ page, context }) => {
+// Ask is the install owner's alone (src/lib/ai/access.ts): another account
+// gets no Ask, and the owner's conversation is gone from the tab all the same.
+test("Ask's conversation is the owner's, and gone when the account changes", async ({ page, context }) => {
   const question = unique("What did the owner ask");
   await become(context, owner);
   await page.goto("/sign-in");
@@ -515,8 +517,15 @@ test("Ask's conversation is the account's, and gone when it changes", async ({ p
 
   await become(context, member);
   await page.goto("/read/john-3.16?ask=1");
-  await expect(page.locator("[data-ask-chat]")).toBeVisible();
-  await expect(page.locator("[data-ask-question]")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page.locator("[data-ask-chat]")).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Ask about this passage" })).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(question);
+  const refused = await page.request.post("/api/ask", {
+    data: { reference: "John 3:16", translation: "bsb", question: unique("May a member ask") },
+    headers: { "x-selah-account": member.id },
+  });
+  expect(refused.status()).toBe(404);
   await expect
     .poll(() => page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("selah-ask:"))))
     .toEqual([]);
