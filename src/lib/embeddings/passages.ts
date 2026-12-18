@@ -23,7 +23,9 @@ export async function embeddingTargets(db: Db, defaultId?: string): Promise<stri
   return wanted.filter((id) => rows.some((row) => row.id === id));
 }
 
-const vectorParam = (vector: readonly number[]) => sql`${JSON.stringify(vector)}::vector`;
+// The column is halfvec (drizzle/0022): a query vector of the same type lets
+// the HNSW index's halfvec_cosine_ops serve `<=>`.
+const vectorParam = (vector: readonly number[]) => sql`${JSON.stringify(vector)}::halfvec`;
 
 async function verseTexts(db: Db, translationId: string) {
   return db
