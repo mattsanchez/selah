@@ -4,6 +4,7 @@ import {
   customType,
   date,
   foreignKey,
+  halfvec,
   index,
   integer,
   jsonb,
@@ -512,7 +513,11 @@ export const itemTag = pgTable(
 // related passages. A window is a few verses of one chapter (see
 // src/lib/embeddings/windows.ts); `verse_start` and `verse_end` are the
 // verses it covers, so a match maps back to a passage. Computed on each
-// install (`pnpm embed:bible`), never committed or mirrored.
+// install (`pnpm embed:bible`), never committed or mirrored. Stored at half
+// precision (pgvector's halfvec, drizzle/0022): two bytes a dimension put three
+// vectors on an 8 KB index page instead of one, which keeps the index of two
+// whole translations small enough for a small hosted database, and moves a
+// cosine distance by less than 1e-4. The query vector is cast to halfvec too.
 export const passageEmbedding = pgTable(
   "passage_embedding",
   {
@@ -525,17 +530,19 @@ export const passageEmbedding = pgTable(
     verseEnd: integer("verse_end").notNull(),
     // Of the text embedded: a window whose verses changed is embedded again.
     textHash: text("text_hash").notNull(),
-    embedding: vector({ dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+    embedding: halfvec({ dimensions: EMBEDDING_DIMENSIONS }).notNull(),
   },
   (table) => [
     primaryKey({ columns: [table.model, table.translationId, table.verseStart, table.verseEnd] }),
     check("passage_embedding_range", sql`${table.verseStart} <= ${table.verseEnd}`),
-    index("passage_embedding_vector_idx").using("hnsw", table.embedding.op("vector_cosine_ops")),
+    index("passage_embedding_vector_idx").using("hnsw", table.embedding.op("halfvec_cosine_ops")),
   ],
 );
 
 // A reflection or a note as a vector (a highlight has none). One owner's items
-// are few enough to compare one by one, so there is no vector index.
+// are few enough to compare one by one, so there is no vector index, and
+// they stay full-precision vector(1024): they are few, and nothing compares
+// them with a passage's vector in SQL.
 export const itemEmbedding = pgTable(
   "item_embedding",
   {

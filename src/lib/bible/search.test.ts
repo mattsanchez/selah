@@ -147,6 +147,8 @@ describe("searchVerses without vectors", () => {
     expect(results).toEqual({ hits: [], total: 0, searchable: true, mode: "meaning" });
     const nearest = sent.find((query) => query.sql.includes("<=>"));
     expect(nearest?.sql).toContain(`order by "passage_embedding"."embedding" <=>`);
+    // The column is halfvec (drizzle/0022): a query of the same type uses its index.
+    expect(nearest?.sql).toMatch(/<=> \$\d+::halfvec/);
     expect(nearest?.params).toContain("test-model");
     expect(nearest?.params).toContain("bsb");
     expect(sent.some((query) => query.sql.includes("hnsw.iterative_scan"))).toBe(true);
