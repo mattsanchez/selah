@@ -1,3 +1,5 @@
+import { json, readBody, unavailable } from "./http";
+export { unavailable };
 import { createHash, randomBytes } from "node:crypto";
 import { AttemptLimiter } from "@/lib/auth/rate-limit";
 import { emailError, handleError, normalizeEmail, passwordError } from "@/lib/settings/validate";
@@ -17,44 +19,10 @@ export type Enrollment = {
   consume: (digest: string, hash: string) => Promise<boolean>;
 };
 
-function json(status: number, body: Record<string, boolean | string>) {
-  return Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
-}
-export const unavailable = () => json(503, {
-  code: "UNAVAILABLE", message: "Account service unavailable. Please try again later.",
-});
 const invalid = (message: string) => json(400, { code: "INVALID_REQUEST", message });
 const accepted = () => json(202, { verificationRequired: true });
 const digest = (token: string) =>
   createHash("sha256").update("selah:verify_email:v1:").update(token).digest("hex");
-
-// Bound actual bytes even on chunked requests. Never log bodies or database errors.
-async function readBody(request: Request): Promise<Record<string, unknown> | undefined> {
-  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return;
-  const reader = request.body?.getReader();
-  if (!reader) return;
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  let text = "";
-  let bytes = 0;
-  try {
-    for (;;) {
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > 8192) {
-        await reader.cancel();
-        return;
-      }
-      text += decoder.decode(part.value, { stream: true });
-    }
-    const body: unknown = JSON.parse(text + decoder.decode());
-    if (body && typeof body === "object" && !Array.isArray(body)) return body as Record<string, unknown>;
-  } catch {
-    return;
-  } finally {
-    reader.releaseLock();
-  }
-}
 
 // Per-process development safeguards. Deploy a shared limiter before public rollout.
 export function enrollmentHandler() {
