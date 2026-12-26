@@ -12,6 +12,7 @@ const SHARED = /(\/og\.png|\.xml|\.txt)$|^\/(api\/(health|auth)|auth)(\/|$)/;
 // A page cannot set cookies, so a session is refreshed on the way to it, for
 // the page and for the browser. This decides nothing about who may see what.
 async function refreshSession(request: NextRequest) {
+  if (request.nextUrl.pathname.startsWith("/api/v1/auth/")) return NextResponse.next();
   if (SHARED.test(request.nextUrl.pathname)) return NextResponse.next();
   const cookies = await refreshedCookies(request).catch(() => []);
   for (const { name, value } of cookies) {
@@ -39,6 +40,12 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
+  if (pathname.startsWith("/api/v1/auth/")) {
+    return NextResponse.json(
+      { code: "SETUP_REQUIRED", message: "This site is not set up yet." },
+      { status: 503, headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ error: "This site is not set up yet." }, { status: 503 });
   }
