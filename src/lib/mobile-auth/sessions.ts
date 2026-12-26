@@ -22,6 +22,7 @@ const limited = () => json(429, { code: "RATE_LIMITED", message: "Please wait be
 const raw = () => randomBytes(32).toString("base64url");
 const digest = (purpose: "access" | "refresh", token: string) =>
   createHash("sha256").update("selah:" + purpose + ":v1:").update(token).digest("hex");
+export const accessDigest = (token: string) => digest("access", token);
 const profile = (row: Member) => ({
   id: row.id, username: row.handle, email: row.email, role: "member", emailVerified: true,
 });
@@ -36,7 +37,7 @@ export function sessionHandler() {
       if (action === "me" || action === "logout") {
         const bearer = /^Bearer ([a-zA-Z0-9_-]{43})$/i.exec(request.headers.get("authorization") ?? "");
         if (!bearer) return expired();
-        const access = digest("access", bearer[1]);
+        const access = accessDigest(bearer[1]);
         if (action === "logout") {
           // Also allow sign-out just after access expiry. Never return session details.
           await db.logout(access);

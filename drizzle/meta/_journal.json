@@ -169,6 +169,13 @@
       "when": 1798258800023,
       "tag": "0023_mobile_authorization",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798327180770,
+      "tag": "0024_study_sync",
+      "breakpoints": true
     }
   ]
 }

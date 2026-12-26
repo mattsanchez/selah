@@ -5,7 +5,7 @@ export const unavailable = () => json(503, {
   code: "UNAVAILABLE", message: "Account service unavailable. Please try again later.",
 });
 // Bound actual bytes even on chunked requests. Never log bodies or database errors.
-export async function readBody(request: Request): Promise<Record<string, unknown> | undefined> {
+export async function readBody(request: Request, limit = 8192): Promise<Record<string, unknown> | undefined> {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return;
   const reader = request.body?.getReader();
   if (!reader) return;
@@ -17,7 +17,7 @@ export async function readBody(request: Request): Promise<Record<string, unknown
       const part = await reader.read();
       if (part.done) break;
       bytes += part.value.byteLength;
-      if (bytes > 8192) {
+      if (bytes > limit) {
         await reader.cancel();
         return;
       }

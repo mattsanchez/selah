@@ -3,6 +3,7 @@ import {
   check,
   customType,
   date,
+  doublePrecision,
   foreignKey,
   index,
   integer,
@@ -644,3 +645,19 @@ export const accountToken = pgTable(
     index("account_token_user_id_idx").on(table.userId),
   ],
 ).enableRLS();
+
+// The wire payload retains rich text and exact verse selections across iOS devices.
+// Item IDs are server-generated and never taken from the mobile record key.
+export const studySync = pgTable("study_sync", {
+  ownerId: uuid("owner_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  key: text("record_key").notNull(),
+  version: integer().notNull(),
+  mutation: uuid().notNull(),
+  modified: doublePrecision().notNull(),
+  payload: text(),
+  itemId: uuid("item_id"),
+}, (table) => [
+  primaryKey({ columns: [table.ownerId, table.key] }),
+  check("study_sync_version_positive", sql`${table.version} > 0`),
+  unique("study_sync_item_unique").on(table.itemId),
+]).enableRLS();
