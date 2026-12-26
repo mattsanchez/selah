@@ -153,6 +153,8 @@ export const user = pgTable(
     // A session is valid only while it carries this number; raising it signs
     // out every session (done when the password is reset).
     sessionVersion: integer("session_version").notNull().default(1),
+    // Mobile password enrollment only. Existing owner/social flows are independent.
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     // Set to turn the user away: selah.resolve_identity() no longer maps any
     // of their identities to them, on the next request, whatever their token.
@@ -600,3 +602,45 @@ export const askUsage = pgTable(
   },
   (table) => [check("ask_usage_not_negative", sql`${table.questions} >= 0`)],
 );
+
+export const mobileSession = pgTable(
+  "mobile_session",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    familyId: uuid("family_id").notNull(),
+    accessTokenHash: text("access_token_hash").notNull().unique(),
+    refreshTokenHash: text("refresh_token_hash").notNull().unique(),
+    sessionVersion: integer("session_version").notNull(),
+    accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
+    refreshExpiresAt: timestamp("refresh_expires_at", { withTimezone: true }).notNull(),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    rotatedAt: timestamp("rotated_at", { withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("mobile_session_access_token_hash_check", sql`${table.accessTokenHash} ~ '^[0-9a-f]{64}$'`),
+    check("mobile_session_refresh_token_hash_check", sql`${table.refreshTokenHash} ~ '^[0-9a-f]{64}$'`),
+    index("mobile_session_user_id_idx").on(table.userId),
+    index("mobile_session_family_id_idx").on(table.familyId),
+  ],
+).enableRLS();
+
+export const accountToken = pgTable(
+  "account_token",
+  {
+    id: uuid().primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+    purpose: text().notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    check("account_token_purpose_check", sql`${table.purpose} IN ('verify_email', 'reset_password')`),
+    check("account_token_token_hash_check", sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
+    index("account_token_user_id_idx").on(table.userId),
+  ],
+).enableRLS();
