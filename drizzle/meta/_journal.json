@@ -176,6 +176,13 @@
       "when": 1798327180770,
       "tag": "0024_study_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798327180771,
+      "tag": "0025_local_member_sign_in",
+      "breakpoints": true
     }
   ]
 }
