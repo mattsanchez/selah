@@ -372,6 +372,8 @@ From Supabase's [pricing](https://supabase.com/pricing) and [database size](http
 - Free includes 500 MB of database per project, 2 active projects, 5 GB of egress, and no backups. A project is paused after a week of inactivity.
 - The database size page says passing 500 MB does not itself make the database read-only. A Free project's disk is a fixed 2 GB, read-only at 95% full. Use over the plan's quota can get requests refused (402).
 
+Meaning search's vectors are stored at half precision ([docs/meaning-search-storage.md](meaning-search-storage.md)): the full BSB and WEB take about 159 MB, against 388 MB as `vector(1024)`. On an existing pilot, migrate to it with indexing paused and before the full import ([rollout](meaning-search-storage.md#rolling-it-out-to-the-existing-pilot-before-the-full-import)).
+
 Vercel's [function](https://vercel.com/docs/functions/limitations) and [environment variable](https://vercel.com/docs/environment-variables) limits are far above what two people need.
 
 ## To be validated on real Vercel and Supabase

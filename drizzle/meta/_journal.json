@@ -159,29 +159,36 @@
     {
       "idx": 22,
       "version": "7",
-      "when": 1798258800022,
-      "tag": "0022_mobile_accounts",
+      "when": 1797559852511,
+      "tag": "0022_halfvec_passage_embedding",
       "breakpoints": true
     },
     {
       "idx": 23,
       "version": "7",
-      "when": 1798258800023,
-      "tag": "0023_mobile_authorization",
+      "when": 1798258800022,
+      "tag": "0023_mobile_accounts",
       "breakpoints": true
     },
     {
       "idx": 24,
       "version": "7",
-      "when": 1798327180770,
-      "tag": "0024_study_sync",
+      "when": 1798258800023,
+      "tag": "0024_mobile_authorization",
       "breakpoints": true
     },
     {
       "idx": 25,
       "version": "7",
+      "when": 1798327180770,
+      "tag": "0025_study_sync",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
       "when": 1798327180771,
-      "tag": "0025_local_member_sign_in",
+      "tag": "0026_local_member_sign_in",
       "breakpoints": true
     }
   ]

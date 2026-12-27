@@ -194,7 +194,8 @@ export async function checkDatabase({ url, users: [a, b] }: DatabaseCheck): Prom
     });
     // pgvector may be in a schema of its own (`extensions` on Supabase).
     await check("a viewer's search path finds pgvector's operators", async () => {
-      await visitor.execute(sql`select '[1,0]'::vector <=> '[0,1]'::vector`);
+      // halfvec: the type of passage vectors (drizzle/0022).
+      await visitor.execute(sql`select '[1,0]'::vector <=> '[0,1]'::vector, '[1,0]'::halfvec <=> '[0,1]'::halfvec`);
     });
     for (const query of HIDDEN_FROM_VISITORS) {
       await check(`a visitor is refused: ${query}`, () => refused(() => visitor.execute(sql.raw(query))));

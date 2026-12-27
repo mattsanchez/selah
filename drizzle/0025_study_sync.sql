@@ -12,6 +12,7 @@ CREATE TABLE public."study_sync" (
 );
 --> statement-breakpoint
 ALTER TABLE public."study_sync" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE public."study_sync" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE public."study_sync" ADD CONSTRAINT "study_sync_owner_id_user_id_fk" FOREIGN KEY ("owner_id") REFERENCES "public"."user"("id") ON DELETE cascade ON UPDATE no action;
 --> statement-breakpoint
 REVOKE ALL ON public.study_sync FROM PUBLIC, selah_app, selah_anon, selah_auth, selah_admin, selah_config, selah_job;
@@ -31,3 +32,17 @@ GRANT SELECT, INSERT, UPDATE ON public.study_sync TO selah_user;
 CREATE POLICY study_sync_own ON public.study_sync FOR ALL TO selah_user
   USING (owner_id = (SELECT selah.viewer()))
   WITH CHECK (owner_id = (SELECT selah.viewer()));
+--> statement-breakpoint
+-- Preserve the legacy migration owner's access on installs where that login
+-- owns tables but cannot bypass row-level security.
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT FROM pg_roles WHERE rolname = current_user AND (rolsuper OR rolbypassrls)
+  ) THEN
+    EXECUTE format(
+      'CREATE POLICY migrating_role ON public.study_sync FOR ALL TO %I USING (true) WITH CHECK (true)',
+      current_user
+    );
+  END IF;
+END $$;

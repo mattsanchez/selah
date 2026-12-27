@@ -1,6 +1,6 @@
 {
-  "id": "b8bb9f77-ae69-4a77-83e2-4ff66884d7d0",
-  "prevId": "f6b6fa03-f0ed-4230-bffe-fa807ad231e3",
+  "id": "e1c229c9-8010-4893-b129-06b54ae640b6",
+  "prevId": "ced278ff-cc23-441c-ab73-88cfe24fcd30",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -1563,7 +1563,7 @@
         },
         "embedding": {
           "name": "embedding",
-          "type": "vector(1024)",
+          "type": "halfvec(1024)",
           "primaryKey": false,
           "notNull": true
         }
@@ -1577,7 +1577,7 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last",
-              "opclass": "vector_cosine_ops"
+              "opclass": "halfvec_cosine_ops"
             }
           ],
           "isUnique": false,
