@@ -28,6 +28,7 @@ const OTHER_MODEL = "older-model";
 const WINDOWS = 700;
 const QUERIES = 24;
 const K = 20;
+const MIGRATION = "drizzle/0022_halfvec_passage_embedding.sql";
 // A halfvec has an 11-bit significand: about 5e-4 relative per component,
 // which mostly cancels over 1,024 of them.
 const DISTANCE_TOLERANCE = 1e-4;
@@ -355,8 +356,15 @@ describe.skipIf(!ADMIN_URL)("passage vectors at half precision (drizzle/0022)", 
         );
         expect(JSON.stringify(plan)).toContain("passage_embedding_vector_idx");
 
-        // The migration is no longer recorded, so the next migrate runs it again.
-        await migrateTo(urlFor(name));
+        // Later migrations are already recorded, so Drizzle will not replay this
+        // earlier migration just because the rollback removed its journal row.
+        // Execute 0022 directly to verify it can be reapplied after rollback.
+        const reapply = connect(urlFor(name));
+        try {
+          await reapply.sql.begin((tx) => tx.unsafe(readFileSync(MIGRATION, "utf8")));
+        } finally {
+          await reapply.end();
+        }
         const [again] = await admin.sql`select format_type(atttypid, atttypmod) as type from pg_attribute
           where attrelid = 'public.passage_embedding'::regclass and attname = 'embedding'`;
         expect(again.type).toBe("halfvec(1024)");
