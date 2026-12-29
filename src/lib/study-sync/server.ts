@@ -3,12 +3,13 @@ import { and, eq, sql } from "drizzle-orm";
 import { dbFor, loginDb } from "@/db/app";
 import { item, itemPassage, studySync } from "@/db/schema";
 import type { ResolvedUserId } from "@/db/viewer";
+import { googleMember } from "@/lib/mobile-auth/google";
 import { project, WebConflict, type Write } from "./protocol";
 
 export async function authorize(digest: string) {
-  const [member] = await loginDb().execute<{ id: ResolvedUserId }>(
+  const member = digest.startsWith("google.") ? await googleMember(digest) : (await loginDb().execute<{ id: ResolvedUserId }>(
     sql`select id from selah.mobile_resolve(${digest})`,
-  );
+  ))[0];
   if (!member) return;
   const ownerId = member.id;
   return (writes: Write[]) => dbFor({ kind: "user", userId: ownerId }).transaction(async tx => {

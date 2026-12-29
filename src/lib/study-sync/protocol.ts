@@ -98,7 +98,8 @@ export async function handleSync(request: Request,
   try {
     if (new URL(request.url).protocol !== "https:") return unavailable();
     const bearer = /^Bearer ([a-zA-Z0-9_-]{43})$/i.exec(request.headers.get("authorization") ?? "");
-    const exchange = bearer && await authorize(accessDigest(bearer[1]));
+    const google = /^Bearer (google[.]v1[.][A-Za-z0-9_.-]+)$/i.exec(request.headers.get("authorization") ?? "");
+    const exchange = google ? await authorize(google[1]) : bearer && await authorize(accessDigest(bearer[1]));
     if (!exchange) return json(401, { code: "SESSION_EXPIRED", message: "Please sign in again." });
     const writes = parseBatch(await readBody(request, 4 * 1024 * 1024));
     if (!writes) return json(400, { code: "INVALID_REQUEST", message: "Invalid study changes." });

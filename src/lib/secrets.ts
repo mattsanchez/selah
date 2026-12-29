@@ -75,6 +75,10 @@ export function settingsKey(env: Env = process.env): Buffer {
   return derive("settings", env);
 }
 
+export function mobileGoogleKey(purpose: "code" | "access" | "refresh"): Buffer {
+  return derive("mobile-google:" + purpose, process.env);
+}
+
 // Seals the cookies of a hosted install's sessions, and of sign-ins under way.
 export function cookieKey(purpose: "session" | "sign-in", env: Env = process.env): Buffer {
   return derive(`cookie:${purpose}`, env);

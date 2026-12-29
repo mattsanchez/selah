@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { googleCallback } from "@/lib/mobile-auth/google";
 import { loginDb } from "@/db/app";
 import { acceptInvite, resolveSession } from "@/db/viewer";
 import { publicUrl, socialSignIn, type SocialSignIn } from "@/lib/env";
@@ -82,6 +83,17 @@ export async function GET(request: NextRequest) {
 
   let outcome: Outcome;
   try {
+    const mobile = readFlow(request.cookies)?.mobile;
+    if (mobile && social.provider === "google") {
+      // Only a sealed mobile flow may return to the fixed app callback.
+      const target = googleCallback(social.issuer, mobile.state, mobile.challenge, request.nextUrl.searchParams.get("code"));
+      const response = NextResponse.redirect(target, 303);
+      const cookie = flowCookie(undefined);
+      response.cookies.set(cookie.name, cookie.value, cookie.options);
+      response.headers.set("Cache-Control", PRIVATE);
+      response.headers.set("Referrer-Policy", "no-referrer");
+      return response;
+    }
     outcome = await signIn(request, social);
   } catch (error) {
     // The kind of error only: its details may quote a token or a code.
