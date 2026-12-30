@@ -39,7 +39,7 @@ function summary({ state, embedded, total, retryInMs, rateLimits }: EmbeddingSta
 }
 
 const writingLine = (count: number) =>
-  `${number(count)} ${count === 1 ? "note or reflection" : "notes and reflections"} of yours ${count === 1 ? "is" : "are"} waiting to be embedded.`;
+  `${number(count)} ${count === 1 ? "note or journal" : "notes and journals"} of yours ${count === 1 ? "is" : "are"} waiting to be embedded.`;
 
 // How far the install is with embedding the Bible, and the button that starts
 // or continues it. While a run works the page reads its progress again every

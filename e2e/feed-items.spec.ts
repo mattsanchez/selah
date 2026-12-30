@@ -103,11 +103,11 @@ test.describe("the signed-in owner", () => {
       passages: ["45001016-45001017:bsb"],
     });
 
-    // --- Reflect on a selected passage ---
+    // --- New journal on a selected passage ---
     await page.goto("/read/john-15.4-5");
     await selectVerses(page, 43015004, 43015005);
     await expect(page).toHaveURL("/read/john-15.4-5?v=john-15.4-5");
-    await panel(page).getByRole("button", { name: "Reflect on John 15:4-5" }).click();
+    await panel(page).getByRole("button", { name: "New journal on John 15:4-5" }).click();
     await expect(page).toHaveURL(/\/items\/[0-9a-f-]{36}\/edit$/);
     const reflectionId = editorId(page);
     const post = editor(page);
@@ -300,9 +300,9 @@ test.describe("the signed-in owner", () => {
     const visitorPanel = visitorPage.getByRole("complementary", { name: "Psalm 46:10" });
     await expect(visitorPanel.locator("[data-study-section='cross-references']")).toBeVisible();
     await expect(visitorPanel.locator("[data-study-section='write']")).toHaveCount(0);
-    await expect(visitorPage.getByRole("button", { name: /Reflect/ })).toHaveCount(0);
+    await expect(visitorPage.getByRole("button", { name: /New journal on/ })).toHaveCount(0);
     await expect(visitorPage.getByRole("link", { name: /^Note on/ })).toHaveCount(0);
-    await expect(visitorPage.getByRole("link", { name: "New post" })).toHaveCount(0);
+    await expect(visitorPage.getByRole("link", { name: "New journal" })).toHaveCount(0);
     await expect(visitorPage.getByRole("link", { name: "My items" })).toHaveCount(0);
     expect(await visitorPage.content()).not.toContain("Stillness is");
     // Published or not, nothing of the owner's is in the reader a visitor
@@ -379,7 +379,7 @@ test.describe("the signed-in owner", () => {
 
     // A reflection begun on no passage, from "My items".
     await page.goto("/items");
-    await page.getByRole("region", { name: "Write" }).getByRole("link", { name: "New post" }).click();
+    await page.getByRole("region", { name: "Write" }).getByRole("link", { name: "New journal" }).click();
     await expect(page).toHaveURL("/write");
     await post.body.click();
     await post.body.pressSequentially("/romans 15:5-6");
@@ -400,11 +400,11 @@ test.describe("the signed-in owner", () => {
     // It shows on its verses in the reader, as a draft.
     await page.goto("/read/romans-15.5-6?v=romans-15.6");
     await expect(panel(page).getByRole("list", { name: "Written on Romans 15:6" })).toContainText(
-      "Untitled reflection Reflection · Private",
+      "Untitled journal Journal · Private",
     );
     await page.goto(`/items/${reflectionId}/edit`);
     await page.getByRole("button", { name: "Post settings" }).click();
-    await page.getByRole("button", { name: "Delete this reflection" }).click();
+    await page.getByRole("button", { name: "Delete this journal" }).click();
     await expect(page).toHaveURL("/items");
     expect(await storedItem(reflectionId)).toBeUndefined();
   });

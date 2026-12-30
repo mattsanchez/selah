@@ -32,7 +32,7 @@ import { atomXml, rssXml, type Syndication } from "@/lib/syndication";
 // the feeds themselves. Which items are shown is src/lib/items/public.ts's
 // to decide; nothing here reads an item by any other way.
 
-export const SITE_DESCRIPTION = "Highlights, reflections and notes from daily Bible reading.";
+export const SITE_DESCRIPTION = "Highlights, journals and notes from daily Bible reading.";
 
 // How many items a feed carries: the latest.
 export const FEED_SIZE = 20;
@@ -178,7 +178,7 @@ export async function feedOrNotFound(
 // first words.
 export function itemOgCard(entry: FeedEntry, site: string): OgCard {
   const { item, passage } = entry;
-  const label = item.kind === "highlight" ? "Highlight" : item.kind === "note" ? "Note" : "Reflection";
+  const label = item.kind === "highlight" ? "Highlight" : item.kind === "note" ? "Note" : "Journal";
   if (item.kind !== "reflection" && passage && passage.runs.length > 0) {
     return {
       kind: "verse",

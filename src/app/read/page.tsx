@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { StudyNavigation } from "@/components/reader/study-navigation";
 import { ReaderShell } from "@/components/reader/reader-shell";
 import { parseReference } from "@/lib/bible/reference";
 import { readerPath } from "@/lib/reader-url";
@@ -33,6 +34,7 @@ export default async function ReadPage({ searchParams }: PageProps<"/read">) {
     >
       <div className="mx-auto mt-10 max-w-2xl">
         <h1 className="font-serif text-3xl tracking-tight">Read the Bible</h1>
+        <StudyNavigation />
         <p className="mt-3 text-stone-600 dark:text-stone-400">
           Type a reference above, or words to search for. Or start with one of these:
         </p>

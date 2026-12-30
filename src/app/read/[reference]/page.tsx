@@ -6,6 +6,7 @@ import Link from "next/link";
 import { PanelTabs, ReaderAskPanel } from "@/components/ask/reader-ask-panel";
 import { SelectionHighlights } from "@/components/highlights/selection-highlights";
 import { ParallelPassage, Passage } from "@/components/passage/passage";
+import { StudyNavigation } from "@/components/reader/study-navigation";
 import { ReaderShell } from "@/components/reader/reader-shell";
 import { TranslationPicker } from "@/components/reader/translation-picker";
 import { StudyPanel, type PanelFootnotes } from "@/components/study/study-panel";
@@ -222,6 +223,12 @@ export default async function PassagePage({ params, searchParams }: Props) {
               keep={readerPath(ranges, undefined, { v: selection, add, ask }).split("?")[1]}
             />
           </div>
+        )}
+        {owner && columns.length > 0 && (
+          <StudyNavigation passage={{
+            reference, translation: selectedIds[0], selection, resume: Number(first(query.resume)),
+            ids: [...new Set(columns[0].ranges.flat().map(v => v.verseId))].sort((a, b) => a - b),
+          }} />
         )}
         {canAsk && !ask && columns.length > 0 && (
           <p className="mt-3 font-sans text-sm">

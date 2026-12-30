@@ -21,7 +21,7 @@ test.describe("the signed-in owner", () => {
     // "New post" is in the owner bar on every page, and the bar steps aside
     // in the editor.
     await page.goto("/read/john-14.27");
-    await page.getByRole("navigation", { name: "Owner" }).getByRole("link", { name: "New post" }).click();
+    await page.getByRole("navigation", { name: "Owner" }).getByRole("link", { name: "New journal" }).click();
     await expect(page).toHaveURL("/write");
     await expect(page.getByRole("navigation", { name: "Owner" })).toBeHidden();
     const post = editor(page);
@@ -176,10 +176,10 @@ test.describe("the signed-in owner", () => {
     await expect(post.status).toHaveText("Saved");
   });
 
-  test("Reflect in the reader opens the editor with the passage in it", async ({ page }) => {
+  test("New journal in the reader opens the editor with the passage in it", async ({ page }) => {
     await page.goto("/read/john-17.17");
     await clickVerse(page, 43017017);
-    await panel(page).getByRole("button", { name: "Reflect on John 17:17" }).click();
+    await panel(page).getByRole("button", { name: "New journal on John 17:17" }).click();
     await expect(page).toHaveURL(/\/items\/[0-9a-f-]{36}\/edit$/);
     const post = editor(page);
     await expect(post.passage("John 17:17")).toContainText("Your word is truth.");

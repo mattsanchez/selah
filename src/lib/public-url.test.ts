@@ -224,7 +224,8 @@ describe("a blockquote", () => {
     expect(placed).toBe("John 3:16");
     expect(
       itemHeadline(item({ kind: "reflection", markdown: "> Only a quote." })),
-    ).toBe("Reflection");
+    ).toBe("Journal");
+    expect(itemSlug(item({ kind: "reflection", markdown: "> Only a quote." }))).toBe("reflection");
   });
 
   it("is kept whole in the stored Markdown", () => {

@@ -83,7 +83,7 @@ test("text restored after a reload shows as not saved until the server has it", 
     w.released = false;
     new MutationObserver(() => {
       const status = document.querySelector("[data-save-status]")?.getAttribute("data-save-status");
-      const restored = document.querySelector("[aria-label='Post body']")?.textContent?.includes("Kept here.");
+      const restored = document.querySelector("[aria-label='Journal body']")?.textContent?.includes("Kept here.");
       if (status === "saved" && restored && !w.released) w.savedTooSoon = true;
     }).observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
   });

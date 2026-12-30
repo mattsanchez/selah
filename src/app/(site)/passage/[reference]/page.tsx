@@ -63,8 +63,8 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   return publicMetadata({
     title: page > 1 ? `${reference} (page ${page})` : reference,
     description: quote
-      ? `${quote.length > 200 ? `${quote.slice(0, 200).replace(/\s+\S*$/, "")}…` : quote} Highlights, reflections and notes on ${reference}.`
-      : `Highlights, reflections and notes on ${reference}.`,
+      ? `${quote.length > 200 ? `${quote.slice(0, 200).replace(/\s+\S*$/, "")}…` : quote} Highlights, journals and notes on ${reference}.`
+      : `Highlights, journals and notes on ${reference}.`,
     path: passagePath(loaded.ranges, page),
     image: `${passagePath(loaded.ranges)}/og.png`,
     imageAlt: reference,

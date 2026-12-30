@@ -30,7 +30,7 @@ const first = (value: string | string[] | undefined) =>
 const KINDS: { kind?: ItemKind; label: string }[] = [
   { label: "Everything" },
   { kind: "highlight", label: "Highlights" },
-  { kind: "reflection", label: "Reflections" },
+  { kind: "reflection", label: "Journals" },
   { kind: "note", label: "Notes" },
 ];
 
@@ -111,7 +111,7 @@ export default async function ItemsPage({ searchParams }: Props) {
       <div className="mt-10">
         <h1 className="font-serif text-4xl tracking-tight">My items</h1>
         <p className={`mt-2 text-sm ${muted}`}>
-          Your highlights, reflections and notes, drafts included. Only you can see this page.
+          Your highlights, journals and notes, drafts included. Only you can see this page.
         </p>
 
         <section aria-label="Write" className="mt-6 flex flex-wrap items-center gap-3 font-sans">
@@ -119,7 +119,7 @@ export default async function ItemsPage({ searchParams }: Props) {
             href={writePath()}
             className="inline-flex h-10 items-center rounded-md bg-stone-900 px-4 text-sm font-medium text-stone-50 hover:bg-stone-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-stone-500 dark:bg-stone-100 dark:text-stone-900 dark:hover:bg-stone-300"
           >
-            New post
+            New journal
           </Link>
           <Link
             href={writePath({ kind: "note", back: itemsPath() })}

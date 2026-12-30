@@ -668,3 +668,44 @@ export const studySync = pgTable("study_sync", {
   check("study_sync_version_positive", sql`${table.version} > 0`),
   unique("study_sync_item_unique").on(table.itemId),
 ]).enableRLS();
+
+// A bookmark points to one accessible item OR a passage. For a selection with
+// gaps, verseIds records exactly which verses were selected within the range.
+export const bookmark = pgTable("bookmark", {
+  ownerId: uuid("owner_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  id: uuid().notNull().defaultRandom(),
+  title: text(),
+  itemId: uuid("item_id").references(() => item.id, { onDelete: "cascade" }),
+  translationId: text("translation_id").references(() => translation.id),
+  reference: text(),
+  verseStart: integer("verse_start"),
+  verseEnd: integer("verse_end"),
+  verseIds: integer("verse_ids").array(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.ownerId, t.id] }),
+  index("bookmark_item_idx").on(t.itemId),
+  check("bookmark_target", sql`
+    (${t.itemId} IS NOT NULL AND ${t.translationId} IS NULL AND ${t.reference} IS NULL
+      AND ${t.verseStart} IS NULL AND ${t.verseEnd} IS NULL AND ${t.verseIds} IS NULL)
+    OR (${t.itemId} IS NULL AND ${t.translationId} IS NOT NULL
+      AND ${t.verseStart} IS NOT NULL AND ${t.verseEnd} IS NOT NULL
+      AND ${t.verseStart} > 0 AND ${t.verseEnd} >= ${t.verseStart}
+      AND (${t.verseIds} IS NULL OR (
+        cardinality(${t.verseIds}) > 0 AND array_ndims(${t.verseIds}) = 1
+        AND array_position(${t.verseIds}, NULL) IS NULL
+        AND ${t.verseStart} = ANY(${t.verseIds}) AND ${t.verseEnd} = ANY(${t.verseIds})
+        AND ${t.verseStart} <= ALL(${t.verseIds}) AND ${t.verseEnd} >= ALL(${t.verseIds}))))`),
+]).enableRLS();
+
+// One shared resume position per account, including the passage to reopen.
+export const readingProgress = pgTable("reading_progress", {
+  ownerId: uuid("owner_id").primaryKey().references(() => user.id, { onDelete: "cascade" }),
+  translationId: text("translation_id").notNull().references(() => translation.id),
+  verseId: integer("verse_id").notNull(),
+  reference: text().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check("reading_progress_position", sql`${t.verseId} > 0 AND btrim(${t.reference}) <> ''`),
+]).enableRLS();

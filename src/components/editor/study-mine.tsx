@@ -9,7 +9,7 @@ import { itemLinkPath } from "@/lib/items-url";
 
 import type { StudyPanelProps } from "./study-sidebar";
 
-const KIND = { highlight: "Highlight", reflection: "Reflection", note: "Note" } as const;
+const KIND = { highlight: "Highlight", reflection: "Journal", note: "Note" } as const;
 
 const field =
   "h-9 min-w-0 rounded-md border border-stone-300 bg-white px-3 text-sm placeholder:text-stone-400 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-stone-500 aria-invalid:border-red-600 dark:border-stone-700 dark:bg-stone-900";
@@ -21,7 +21,7 @@ export function itemName(item: ContentItem): string {
   if (item.title) return item.title;
   if (item.kind === "highlight") return item.reference ?? "Highlight";
   if (item.excerpt) return item.excerpt.length > 80 ? `${item.excerpt.slice(0, 80).replace(/\s+\S*$/, "")}…` : item.excerpt;
-  return item.kind === "reflection" ? "Untitled reflection" : "Note";
+  return item.kind === "reflection" ? "Untitled journal" : "Note";
 }
 
 type Filters = { q: string; tag: string; passage: string; exact: boolean };

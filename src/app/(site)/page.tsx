@@ -54,7 +54,7 @@ export default async function HomePage({ searchParams }: Props) {
         {owner && (
           <div className="site-column mb-10">
             <Link href={writePath()} className="site-new-post">
-              New post
+              New journal
             </Link>
           </div>
         )}
@@ -66,7 +66,7 @@ export default async function HomePage({ searchParams }: Props) {
           pageHref={homePath}
           empty={
             listsTheirs
-              ? "Nothing is published yet. Share a highlight, post a note or publish a reflection, and it will be here."
+              ? "Nothing is published yet. Share a highlight, post a note or publish a journal, and it will be here."
               : "Nothing is published here yet."
           }
         />

@@ -78,7 +78,7 @@ export function SettingsMenu({ kind, id, tags, tagsError, onTags, onBlur, anchor
                   type="submit"
                   className="cursor-pointer text-sm text-red-700 underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-red-600 dark:text-red-400"
                 >
-                  Delete this {kind}
+                  Delete this {kind === "reflection" ? "journal" : kind}
                 </button>
               </form>
             ) : (

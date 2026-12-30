@@ -12,7 +12,7 @@ import { PassageCard } from "./passage-card";
 
 const KIND: Record<ItemKind, string> = {
   highlight: "Highlight",
-  reflection: "Reflection",
+  reflection: "Journal",
   note: "Note",
 };
 

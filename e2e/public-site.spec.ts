@@ -89,7 +89,7 @@ test("journey 9: a visitor reads the public site, its feeds and its cards", asyn
   // --- The front page, signed out ---
   await page.goto("/");
   await expect(page.getByRole("heading", { level: 1, name: "Selah" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "New post" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "New journal" })).toHaveCount(0);
   const items = page.getByRole("list", { name: "Items" });
   const highlight = feedItem(page, `The end of the law (${run})`);
   await expect(highlight).toHaveAttribute("data-kind", "highlight");
@@ -271,7 +271,7 @@ test("journey 9: a visitor reads the public site, its feeds and its cards", asyn
   await expect(owner).toHaveURL(`/items/${reflectionId}/edit`);
   await owner.goto("/");
   // The front page's own, prominent "New post", beside the owner bar's.
-  await expect(owner.getByRole("main").getByRole("link", { name: "New post" })).toHaveAttribute(
+  await expect(owner.getByRole("main").getByRole("link", { name: "New journal" })).toHaveAttribute(
     "href",
     "/write",
   );

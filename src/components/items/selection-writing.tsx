@@ -52,8 +52,8 @@ export function SelectionWriting({
           <input type="hidden" name="as" value={userId} />
           <input type="hidden" name="v" value={v} />
           <input type="hidden" name="translationId" value={translationId} />
-          <Button type="submit" aria-label={`Reflect on ${reference}`}>
-            Reflect
+          <Button type="submit" aria-label={`New journal on ${reference}`}>
+            New journal
           </Button>
         </form>
         <Link
@@ -80,10 +80,10 @@ export function SelectionWriting({
               >
                 {item.title ||
                   markdownExcerpt(item.markdown?.replace(/^\[\[.*\]\][ \t]*$/gm, "") ?? "", 80) ||
-                  (item.kind === "reflection" ? "Untitled reflection" : "Note")}
+                  (item.kind === "reflection" ? "Untitled journal" : "Note")}
               </Link>{" "}
               <span className="text-xs text-stone-500 dark:text-stone-400">
-                {item.kind === "reflection" ? "Reflection" : "Note"} · {VISIBILITY[item.visibility]}
+                {item.kind === "reflection" ? "Journal" : "Note"} · {VISIBILITY[item.visibility]}
               </span>
             </li>
           ))}

@@ -80,7 +80,7 @@ export function ShareMenu({ kind, ownHandle, save, blocked }: ShareMenuProps) {
         <Popover.Content align="end" sideOffset={8} aria-label="Share" className="editor-popover w-80">
           <p className="text-sm font-semibold">Share with named readers</p>
           <p data-share-explainer className="mt-1 text-xs text-stone-600 dark:text-stone-400">
-            They can read this {kind}, but not change it. They see it as you save it: your later changes, autosaves
+            They can read this {kind === "reflection" ? "journal" : kind}, but not change it. They see it as you save it: your later changes, autosaves
             included, until you stop sharing. It stays unpublished for everyone else.
           </p>
           <form
