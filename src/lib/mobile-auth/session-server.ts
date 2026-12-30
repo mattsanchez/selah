@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { loginDb } from "@/db/app";
 import { verifyPassword } from "@/lib/auth/password";
 import { hosted } from "@/lib/env";
+import { googleSession } from "./google";
 import { unavailable } from "./http";
 import { sessionHandler, type Operation } from "./sessions";
 
@@ -14,6 +15,10 @@ export async function sessionRequest(request: Request, action: Operation) {
       process.env.SELAH_MOBILE_MAIL_STUB === "true" &&
       ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
     if (url.protocol !== "https:" && !local) return unavailable();
+    const google = /^Bearer (google[.]v1[.][A-Za-z0-9_.-]+)$/i.exec(request.headers.get("authorization") ?? "");
+    if (google && (action === "me" || action === "logout")) {
+      return await googleSession(google[1], action === "logout");
+    }
     const db = loginDb();
     const ok = async (query: ReturnType<typeof sql>) =>
       (await db.execute<{ ok: boolean }>(query))[0]?.ok === true;
