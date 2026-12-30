@@ -13,6 +13,21 @@ const request = (body: unknown, auth = true) => new Request("https://example.inv
 });
 
 describe("authenticated study exchange", () => {
+  const highlight = (color: string) => edit("highlight/web-43003016", { highlight: { _0: {
+    ...verse, text: "sample", reference: "John 3", verseNumber: 16, color,
+  }, _1: id } });
+
+  it.each(["yellow", "green", "blue", "pink", "purple"])("accepts %s in a mixed sync batch", color => {
+    const changes = [highlight(color), edit("progress", { progress: { _0: position } })];
+    const parsed = parseBatch({ changes });
+    expect(parsed).toHaveLength(2);
+    expect(parsed?.[0].item?.color).toBe(color);
+  });
+
+  it("rejects unsupported highlight colors", () => {
+    expect(parseBatch({ changes: [highlight("red")] })).toBeUndefined();
+  });
+
   it("projects Swift records without losing rich text or attachment order", () => {
     const changes = [
       edit("progress", { progress: { _0: position } }),

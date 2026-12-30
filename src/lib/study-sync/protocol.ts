@@ -1,3 +1,4 @@
+import { isHighlightColor } from "@/lib/items/palette";
 import { json, readBody, unavailable } from "@/lib/mobile-auth/http";
 import { accessDigest } from "@/lib/mobile-auth/sessions";
 
@@ -51,7 +52,7 @@ export function project(key: string, raw: unknown): Projection | null | undefine
   if (kind === "highlight") {
     if (!passage(v) || id !== v.translationId + "-" + v.verseId ||
         typeof wrapper._1 !== "string" || !uuid.test(wrapper._1) ||
-        typeof v.color !== "string" || !["yellow","pink","blue","green","purple"].includes(v.color) ||
+        !isHighlightColor(v.color) ||
         typeof v.reference !== "string" || typeof v.text !== "string" || v.verseNumber !== v.verseId % 1000 ||
         (v.note != null && typeof v.note !== "string")) return;
     return { ...empty, kind, color: v.color, note: v.note ?? null, passages: [v] };
