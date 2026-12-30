@@ -2,6 +2,8 @@ import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from "jose";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { exchangeStudy } from "@/lib/study-sync/server";
+import { parseBatch } from "@/lib/study-sync/protocol";
 import * as q from "@/lib/items/queries";
 import { verifyToken } from "@/lib/identity/verify";
 
@@ -205,6 +207,8 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         "embedding_job/selah_job": "INSERT,SELECT,UPDATE",
         "passage_embedding/selah_job": "DELETE,INSERT,SELECT,UPDATE",
         "site/selah_admin": "SELECT",
+        "bookmark/selah_user": "DELETE,INSERT,SELECT,UPDATE",
+        "reading_progress/selah_user": "DELETE,INSERT,SELECT,UPDATE",
         "study_sync/selah_user": "INSERT,SELECT,UPDATE",
         "translation/selah_job": "SELECT",
         "verification_token/selah_auth": "DELETE,INSERT,SELECT",
@@ -614,6 +618,89 @@ describe.skipIf(!ADMIN_URL)("database authorization", { timeout: 120_000 }, () =
         ownItems[owner].push(id);
       }
     }, SLOW.timeout);
+
+    it("keeps nonconsecutive bookmarks and one resume position private to the viewer", async () => {
+      const app = asApp(name);
+      const a = viewerDb(app.db, { kind: "user", userId: A });
+      const b = viewerDb(app.db, { kind: "user", userId: B });
+      const id = "A0000000-1111-4111-8111-AAAAAAAAAAAA";
+      const position = { reference: "John 3", verseID: 43003016, translation: "bsb" };
+      const bookmark = { id, title: "Saved", position, verses: [43003016, 43003018] };
+      await a.execute(sql`insert into public.study_sync (owner_id, record_key, version, mutation, modified, payload)
+        values (${A}, ${"bookmark/" + id}, 1, gen_random_uuid(), 0, ${JSON.stringify({ bookmark: { _0: bookmark } })}),
+               (${A}, 'progress', 1, gen_random_uuid(), 0, ${JSON.stringify({ progress: { _0: position } })})`);
+      expect(await a.execute(sql`select verse_ids from public.bookmark`)).toMatchObject([{ verse_ids: [43003016, 43003018] }]);
+      expect(await b.execute(sql`select id from public.bookmark`)).toHaveLength(0);
+      expect(await b.execute(sql`select verse_id from public.reading_progress`)).toHaveLength(0);
+      await a.execute(sql`update public.study_sync set payload = ${JSON.stringify({
+        progress: { _0: { ...position, verseID: 43003018 } },
+      })} where record_key = 'progress'`);
+      expect(await a.execute(sql`select verse_id from public.reading_progress`)).toMatchObject([{ verse_id: 43003018 }]);
+      await expect(a.execute(sql`insert into public.bookmark (owner_id, item_id)
+        values (${A}, ${ownItems[B][0]})`)).rejects.toThrow();
+      await expect(a.execute(sql`insert into public.bookmark (owner_id, item_id, verse_start, verse_end, translation_id)
+        values (${A}, ${ownItems[A][0]}, 43003016, 43003016, 'bsb')`)).rejects.toThrow();
+      await a.execute(sql`insert into public.bookmark (owner_id, item_id) values (${A}, ${ownItems[A][0]})`);
+      await a.execute(sql`update public.study_sync set payload = null where record_key in ('progress', ${"bookmark/" + id})`);
+      expect(await a.execute(sql`select item_id from public.bookmark`)).toMatchObject([{ item_id: ownItems[A][0] }]);
+      expect(await a.execute(sql`select verse_id from public.reading_progress`)).toHaveLength(0);
+    });
+
+    it("syncs web items both ways, preserving gaps, stale edits and account boundaries", async () => {
+      const isolated = await clone("study_exchange");
+      await seedUsers(asAdmin(isolated).sql);
+      const app = asApp(isolated);
+      const a = viewerDb(app.db, { kind: "user", userId: A });
+      const b = viewerDb(app.db, { kind: "user", userId: B });
+      const passages = [43003016, 43003018].map(start => ({ start, end: start, translationId: "bsb" }));
+      const mark = await q.createItem(a, { ownerId: A, kind: "highlight", color: "purple", passages });
+      const journal = await q.createItem(a, { ownerId: A, kind: "reflection", title: "Saved", markdown: "First", passages });
+      const note = await q.createItem(a, { ownerId: A, kind: "note", markdown: "Thought", passages: passages.slice(0, 1) });
+      const pull = () => exchangeStudy(a, A, []);
+      const rows = await pull();
+      const key = "highlight/bsb-43003016";
+      const h = rows.find(r => r.key === key)!;
+      const j = rows.find(r => r.key === "journal/" + journal.toUpperCase())!;
+      expect(JSON.parse(h.payload!).highlight).toMatchObject({ _0: { color: "purple", text: "For God so loved the world" }, _1: mark.toUpperCase() });
+      expect(rows.some(r => r.key === "highlight/bsb-43003017")).toBe(false);
+      expect(JSON.parse(j.payload!).journal._0.attachments).toHaveLength(2);
+      expect(rows.find(r => r.key === "note/bsb-43003016")?.payload).toContain("Thought");
+      expect((await pull()).find(r => r.key === j.key)).toEqual(j);
+      expect(await exchangeStudy(b, B, [])).toHaveLength(0);
+
+      const upload = (r: typeof h, payload: string | null) => exchangeStudy(a, A, parseBatch({
+        changes: [{ ...r, mutation: crypto.randomUUID(), payload }],
+      })!);
+      await q.updateItem(a, { ownerId: A, id: journal }, { markdown: "Website edit" });
+      const conflict = (await upload(j, null)).find(r => r.key === j.key)!;
+      expect(conflict.payload).toContain("Website edit");
+      expect(conflict.version).toBe(j.version + 1);
+      await upload(conflict, conflict.payload!.replace("Website edit", "Phone edit"));
+      expect((await q.getItem(a, { ownerId: A, id: journal }))?.markdown).toBe("Phone edit");
+      await upload(h, h.payload!.replace("purple", "pink"));
+      expect((await q.getItem(a, { ownerId: A, id: mark }))?.passages).toEqual(passages.slice(1));
+      expect((await pull()).find(r => r.key === key)?.payload).toContain("pink");
+      const edited = (await pull()).find(r => r.key === j.key)!;
+      expect(edited.payload).toContain("Phone edit");
+      const rich = JSON.parse(edited.payload!);
+      rich.journal._0.commentary = ["Formatted", {}];
+      const richPayload = JSON.stringify(rich);
+      await upload(edited, richPayload);
+      expect((await pull()).find(r => r.key === j.key)?.payload).toBe(richPayload);
+      const phoneMark = (await pull()).find(r => r.key === key)!;
+      await upload(phoneMark, null);
+      expect((await pull()).find(r => r.key === key)?.payload).toBeNull();
+      const published = await q.createItem(a, { ownerId: A, kind: "reflection", visibility: "public",
+        markdown: "Keep published", passages: [] });
+      const publicRow = (await pull()).find(r => r.key === "journal/" + published.toUpperCase())!;
+      await upload(publicRow, null);
+      expect((await q.getItem(a, { ownerId: A, id: published }))?.markdown).toBe("Keep published");
+      expect(await exchangeStudy(b, B, [])).toHaveLength(0);
+      await q.deleteItem(a, { ownerId: A, id: note });
+      expect((await pull()).find(r => r.key === "note/bsb-43003016")?.payload).toBeNull();
+      await q.deleteItem(a, { ownerId: A, id: mark });
+      expect((await pull()).find(r => r.key === "highlight/bsb-43003018")?.payload).toBeNull();
+    });
 
     const state = (connection: Connection) =>
       connection.sql<{ role: string; user_id: string | null; link_key: string | null; shared_item: string | null }[]>`

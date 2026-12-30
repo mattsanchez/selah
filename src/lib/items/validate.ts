@@ -124,7 +124,7 @@ export function validateContent(
   if (kind === "note" && !markdown.trim()) {
     errors.markdown = "Write the note first.";
   } else if (markdown.length > limit) {
-    errors.markdown = `Keep ${kind === "note" ? "a note" : "a reflection"} to ${limit.toLocaleString("en")} characters; this has ${markdown.length.toLocaleString("en")}.`;
+    errors.markdown = `Keep ${kind === "note" ? "a note" : "a journal"} to ${limit.toLocaleString("en")} characters; this has ${markdown.length.toLocaleString("en")}.`;
   }
   const tags = parseTags(input.tags);
   if (!tags.ok) errors.tags = tags.error;

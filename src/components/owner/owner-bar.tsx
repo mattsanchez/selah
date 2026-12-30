@@ -41,7 +41,7 @@ export async function OwnerBar() {
           <svg viewBox="0 0 16 16" aria-hidden="true" className="size-3.5 fill-current">
             <path d="M11.5 1.8a1.6 1.6 0 0 1 2.3 0l.4.4a1.6 1.6 0 0 1 0 2.3l-7.9 7.9-3.3.9.9-3.3Z" />
           </svg>
-          New post
+          New journal
         </Link>
         <Link href={writePath({ kind: "note" })} className={link}>
           New note

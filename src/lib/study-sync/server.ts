@@ -4,7 +4,10 @@ import { dbFor, loginDb } from "@/db/app";
 import { item, itemPassage, studySync } from "@/db/schema";
 import type { ResolvedUserId } from "@/db/viewer";
 import { googleMember } from "@/lib/mobile-auth/google";
-import { project, WebConflict, type Write } from "./protocol";
+import type { Db } from "@/db/client";
+import { removeVerse } from "@/lib/bible/ranges";
+import type { Write } from "./protocol";
+import { reconcile } from "./reconcile";
 
 export async function authorize(digest: string) {
   const member = digest.startsWith("google.") ? await googleMember(digest) : (await loginDb().execute<{ id: ResolvedUserId }>(
@@ -12,11 +15,14 @@ export async function authorize(digest: string) {
   ))[0];
   if (!member) return;
   const ownerId = member.id;
-  return (writes: Write[]) => dbFor({ kind: "user", userId: ownerId }).transaction(async tx => {
-    // Serialize first inserts too. Two devices may both start at version zero.
-    if (writes.length) {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}::text, 5))`);
-    }
+  return (writes: Write[]) => exchangeStudy(dbFor({ kind: "user", userId: ownerId }), ownerId, writes);
+}
+
+export function exchangeStudy(db: Db, ownerId: ResolvedUserId, writes: Write[]) {
+  return db.transaction(async tx => {
+    // A pull can import existing web items, so serialize it with every other device.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${ownerId}::text, 5))`);
+    const targets = await reconcile(tx, ownerId);
     const owned = eq(studySync.ownerId, ownerId);
     for (const change of writes) {
       const { key, mutation, modified, payload, item: projection } = change;
@@ -25,18 +31,34 @@ export async function authorize(digest: string) {
       // Return the authoritative row for stale writes and lost acknowledgements.
       if ((previous?.version ?? 0) !== change.version ||
           previous?.mutation === mutation.toLowerCase()) continue;
-      let itemId = previous?.itemId ?? null;
-      if (itemId) {
-        const [existing] = await tx.select().from(item)
-          .where(and(eq(item.id, itemId), eq(item.ownerId, ownerId))).for("update");
-        // Never overwrite a separately edited, published or removed web item.
-        const baseline = previous.payload && project(key, JSON.parse(previous.payload));
-        if (!existing || !baseline || existing.visibility !== "private" ||
-            existing.saveToken !== previous.mutation || existing.kind !== baseline.kind ||
-            existing.title !== baseline.title || existing.markdown !== baseline.markdown ||
-            existing.color !== baseline.color || existing.note !== baseline.note) throw new WebConflict();
-        if (!projection) {
-          await tx.delete(item).where(and(eq(item.id, itemId), eq(item.ownerId, ownerId)));
+      const target = targets.get(key);
+      let itemId = target?.source.id ?? null;
+      if (target && itemId) {
+        // Published content requires the web editor. Return an explicit per-key
+        // conflict to the phone without blocking unrelated offline changes.
+        if (target.source.visibility !== "private") {
+          await tx.update(studySync).set({ version: previous.version + 1, mutation: randomUUID() }).where(match);
+          continue;
+        }
+        const ref = and(eq(item.id, itemId), eq(item.ownerId, ownerId));
+        if (target.point) {
+          // Editing a single verse must not erase the rest of a web selection.
+          const point = target.point;
+          const remaining = target.passages.flatMap(p => {
+            if (p.translationId && p.translationId !== point.translationId) return [p];
+            return removeVerse([{ start: p.verseStart, end: p.verseEnd }], point.verseId)
+              .map(r => ({ ...p, verseStart: r.start, verseEnd: r.end }));
+          });
+          if (remaining.length) {
+            await tx.delete(itemPassage).where(eq(itemPassage.itemId, itemId));
+            await tx.insert(itemPassage).values(remaining);
+            await tx.update(item).set({ updatedAt: new Date(), saveToken: randomUUID() }).where(ref);
+            target.passages.splice(0, target.passages.length, ...remaining);
+            itemId = null;
+          }
+        }
+        if (!projection && itemId) {
+          await tx.delete(item).where(ref);
           itemId = null;
         }
       }

@@ -131,7 +131,7 @@ export default async function SettingsPage() {
           Your data
         </h2>
         <p className="text-sm text-stone-600 dark:text-stone-400">
-          Every highlight, note and reflection, as one JSON file and a Markdown file for each.
+          Every highlight, note and journal, as one JSON file and a Markdown file for each.
         </p>
         <a
           href="/export"

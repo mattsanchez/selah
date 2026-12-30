@@ -92,13 +92,13 @@ type Headed = Pick<Item, "kind" | "title" | "markdown" | "note" | "passages">;
 // What an item is called where it needs a name: a page's title, a feed
 // entry, a link. A reflection by its title; a highlight by its reference; a
 // note, and a reflection without a title, by their first words.
-export function itemHeadline(item: Headed): string {
+export function itemHeadline(item: Headed, fallback = "Journal"): string {
   const reference = item.passages.length > 0 ? formatReference(item.passages) : undefined;
   if (item.kind === "reflection" && item.title?.trim()) return item.title.trim();
   if (item.kind === "highlight") return reference ?? "Highlight";
   const words = bodyText(item);
   if (words) return words.length > 80 ? markdownExcerpt(words, 80) : words;
-  return reference ?? (item.kind === "note" ? "Note" : "Reflection");
+  return reference ?? (item.kind === "note" ? "Note" : fallback);
 }
 
 // A sentence or two of what the item says, for a description.
@@ -109,7 +109,8 @@ export function itemSummary(item: Headed, limit = 200): string {
 }
 
 export function itemSlug(item: Headed): string {
-  return shortSlug(itemHeadline(item));
+  // Preserve existing links to untitled entries with no text or passages.
+  return shortSlug(itemHeadline(item, "Reflection"));
 }
 
 export function permalinkPath(item: Headed & Pick<Item, "id">): string {

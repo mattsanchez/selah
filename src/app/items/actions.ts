@@ -81,7 +81,7 @@ const isToken = (value: unknown): value is string => typeof value === "string" &
 // How many tokens a save may say it builds on: the one it knows was saved,
 // and the few sent since whose answers never came.
 const MAX_AFTER = 32;
-const TOO_MANY_PASSAGES = `A reflection can embed up to ${MAX_ITEM_PASSAGES} separate passages.`;
+const TOO_MANY_PASSAGES = `A journal can embed up to ${MAX_ITEM_PASSAGES} separate passages.`;
 
 // Saving is refused when the session is not the account's the editor was
 // opened by (src/lib/account.ts), and not answered with a redirect to sign

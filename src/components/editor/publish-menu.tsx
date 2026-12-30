@@ -145,7 +145,7 @@ export function PublishMenu({
             </UncreditedNotice>
           ) : (
             <>
-              <p className="text-sm font-semibold">{isPublished ? "Published" : `${verb} this ${kind}`}</p>
+              <p className="text-sm font-semibold">{isPublished ? "Published" : `${verb} this ${kind === "reflection" ? "journal" : kind}`}</p>
               <p data-published-at className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
                 {isPublished && publishedAt
                   ? `${visibility === "public" ? "Public" : "Unlisted"} since ${new Date(publishedAt).toLocaleDateString("en", { dateStyle: "medium" })}.`

@@ -51,7 +51,7 @@ export function project(key: string, raw: unknown): Projection | null | undefine
   if (kind === "highlight") {
     if (!passage(v) || id !== v.translationId + "-" + v.verseId ||
         typeof wrapper._1 !== "string" || !uuid.test(wrapper._1) ||
-        typeof v.color !== "string" || !["yellow","pink","blue","green"].includes(v.color) ||
+        typeof v.color !== "string" || !["yellow","pink","blue","green","purple"].includes(v.color) ||
         typeof v.reference !== "string" || typeof v.text !== "string" || v.verseNumber !== v.verseId % 1000 ||
         (v.note != null && typeof v.note !== "string")) return;
     return { ...empty, kind, color: v.color, note: v.note ?? null, passages: [v] };

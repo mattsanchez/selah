@@ -305,7 +305,7 @@ export function PostEditor(props: PostEditorProps) {
       attributes: {
         role: "textbox",
         "aria-multiline": "true",
-        "aria-label": reflection ? "Post body" : "Note",
+        "aria-label": reflection ? "Journal body" : "Note",
         class: "post-prose",
         spellcheck: "true",
       },

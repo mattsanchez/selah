@@ -6,7 +6,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 export const editor = (page: Page) => ({
   title: page.getByRole("textbox", { name: "Title" }),
   // A reflection's body; a note's is "Note".
-  body: page.getByRole("textbox", { name: "Post body" }),
+  body: page.getByRole("textbox", { name: "Journal body" }),
   note: page.getByRole("textbox", { name: "Note", exact: true }),
   status: page.locator("[data-save-status]"),
   sidebar: page.getByRole("complementary", { name: "Study sidebar" }),

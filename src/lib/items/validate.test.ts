@@ -158,7 +158,7 @@ describe("validateContent", () => {
       ok: false,
       errors: {
         title: "Keep the title to 200 characters; this one has 201.",
-        markdown: "Keep a reflection to 100,000 characters; this has 100,001.",
+        markdown: "Keep a journal to 100,000 characters; this has 100,001.",
         tags: "Keep each tag to 40 characters.",
       },
     });
